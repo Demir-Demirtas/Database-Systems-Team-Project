@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<div class="py-5">
+  <h1 class="display-6">Discover local events</h1>
+  <p class="lead text-body-secondary">Concerts, workshops, exhibitions, stand-up shows and festivals in one place.</p>
+  <a class="btn btn-primary" href="{{ url_for('events.index') }}">Browse events</a>
+  {% if not session.user_id %}
+    <a class="btn btn-outline-secondary ms-2" href="{{ url_for('auth.register') }}">Create an account</a>
+  {% endif %}
+</div>
+{% endblock %}
