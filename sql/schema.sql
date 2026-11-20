@@ -53,6 +53,37 @@ CREATE TABLE organizer_profiles
 -- =====================================================================
 -- Salih Yiğit Dönmez — orders, tickets
 -- =====================================================================
+CREATE TABLE orders
+ (order_id        INT           AUTO_INCREMENT,
+  user_id         INT           NOT NULL,
+  payment_method  VARCHAR(20)   NOT NULL,
+  status          VARCHAR(20)   NOT NULL DEFAULT 'paid',
+  created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  cancelled_at    DATETIME,
+  PRIMARY KEY (order_id),
+  FOREIGN KEY (user_id) REFERENCES users (user_id)
+     ON DELETE RESTRICT,
+  CHECK (payment_method IN ('credit_card', 'debit_card', 'bank_transfer', 'free')),
+  CHECK (status IN ('paid', 'cancelled')),
+  CHECK ((status = 'paid'      AND cancelled_at IS NULL)
+      OR (status = 'cancelled' AND cancelled_at IS NOT NULL)),
+  CHECK (cancelled_at IS NULL OR cancelled_at >= created_at)
+ );
+
+CREATE TABLE tickets
+ (ticket_id       INT           AUTO_INCREMENT,
+  order_id        INT           NOT NULL,
+  ticket_type_id  INT           NOT NULL,
+  ticket_code     CHAR(12)      NOT NULL,
+  checked_in_at   DATETIME,
+  PRIMARY KEY (ticket_id),
+  UNIQUE (ticket_code),
+  FOREIGN KEY (order_id) REFERENCES orders (order_id)
+     ON DELETE CASCADE,
+  FOREIGN KEY (ticket_type_id) REFERENCES ticket_types (ticket_type_id)
+     ON DELETE RESTRICT,
+  CHECK (REGEXP_LIKE(ticket_code, '^[A-HJ-NP-Z2-9]{12}$', 'c'))
+ );
 
 
 -- =====================================================================
