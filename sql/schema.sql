@@ -43,6 +43,30 @@ CREATE TABLE organizer_profiles
 -- =====================================================================
 -- Ufuk Talha Can Güngör — venues, event_categories
 -- =====================================================================
+CREATE TABLE venues
+ (venue_id    INT           AUTO_INCREMENT,
+  name        VARCHAR(150)  NOT NULL,
+  address     VARCHAR(255)  NOT NULL,
+  city        VARCHAR(100)  NOT NULL,
+  capacity    INT           NOT NULL,
+  created_by  INT           NOT NULL,
+  is_active   BOOLEAN       NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (venue_id),
+  FOREIGN KEY (created_by) REFERENCES users (user_id)
+     ON DELETE RESTRICT,
+  CHECK (capacity > 0),
+  CHECK (is_active IN (0, 1))
+ );
+
+CREATE TABLE event_categories
+ (category_id  INT           AUTO_INCREMENT,
+  name         VARCHAR(100)  NOT NULL,
+  description  TEXT,
+  is_active    BOOLEAN       NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (category_id),
+  UNIQUE (name),
+  CHECK (is_active IN (0, 1))
+ );
 
 
 -- =====================================================================
