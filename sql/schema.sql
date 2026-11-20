@@ -48,6 +48,53 @@ CREATE TABLE organizer_profiles
 -- =====================================================================
 -- Mustafa Kerem Erten — events, ticket_types
 -- =====================================================================
+CREATE TABLE events
+ (event_id      INT           AUTO_INCREMENT,
+  organizer_id  INT           NOT NULL,
+  venue_id      INT           NOT NULL,
+  category_id   INT           NOT NULL,
+  title         VARCHAR(150)  NOT NULL,
+  description   TEXT,
+  start_time    DATETIME      NOT NULL,
+  end_time      DATETIME      NOT NULL,
+  status        VARCHAR(20)   NOT NULL DEFAULT 'draft',
+  created_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  cancelled_at  DATETIME,
+  PRIMARY KEY (event_id),
+  FOREIGN KEY (organizer_id) REFERENCES organizer_profiles (user_id)
+     ON DELETE RESTRICT,
+  FOREIGN KEY (venue_id) REFERENCES venues (venue_id)
+     ON DELETE RESTRICT,
+  FOREIGN KEY (category_id) REFERENCES event_categories (category_id)
+     ON DELETE RESTRICT,
+  CHECK (end_time > start_time),
+  CHECK (status IN ('draft', 'published', 'cancelled')),
+  CHECK ((status = 'cancelled' AND cancelled_at IS NOT NULL)
+      OR (status <> 'cancelled' AND cancelled_at IS NULL)),
+  INDEX idx_events_status_start (status, start_time),
+  INDEX idx_events_category (category_id),
+  INDEX idx_events_venue (venue_id),
+  INDEX idx_events_organizer (organizer_id, start_time),
+  FULLTEXT INDEX ft_events_text (title, description)
+ );
+
+CREATE TABLE ticket_types
+ (ticket_type_id  INT            AUTO_INCREMENT,
+  event_id        INT            NOT NULL,
+  name            VARCHAR(50)    NOT NULL,
+  price           DECIMAL(10,2)  NOT NULL,
+  quota           INT            NOT NULL,
+  sales_start     DATETIME       NOT NULL,
+  sales_end       DATETIME       NOT NULL,
+  PRIMARY KEY (ticket_type_id),
+  UNIQUE (event_id, name),
+  FOREIGN KEY (event_id) REFERENCES events (event_id)
+     ON DELETE CASCADE,
+  CHECK (price >= 0),
+  CHECK (quota > 0),
+  CHECK (sales_end > sales_start),
+  INDEX idx_tt_price (price)
+ );
 
 
 -- =====================================================================
