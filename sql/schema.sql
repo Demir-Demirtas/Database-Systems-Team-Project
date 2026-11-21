@@ -161,3 +161,28 @@ CREATE TABLE tickets
 -- Bünyamin Tokdemir — follows, favorites
 -- =====================================================================
 
+CREATE TABLE follows
+ (user_id       INT       NOT NULL,
+  organizer_id  INT       NOT NULL,
+  created_at    DATETIME  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, organizer_id),
+  FOREIGN KEY (user_id) REFERENCES users (user_id)
+     ON DELETE CASCADE,
+  FOREIGN KEY (organizer_id) REFERENCES organizer_profiles (user_id)
+     ON DELETE CASCADE,
+  INDEX idx_follows_organizer (organizer_id)
+ ) ENGINE=InnoDB;
+
+CREATE TABLE favorites
+ (user_id     INT       NOT NULL,
+  event_id    INT       NOT NULL,
+  created_at  DATETIME  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, event_id),
+  FOREIGN KEY (user_id) REFERENCES users (user_id)
+     ON DELETE CASCADE,
+  FOREIGN KEY (event_id) REFERENCES events (event_id)
+     ON DELETE CASCADE,
+  INDEX idx_favorites_event (event_id),
+  INDEX idx_favorites_user_created (user_id, created_at, event_id)
+ ) ENGINE=InnoDB;
+
