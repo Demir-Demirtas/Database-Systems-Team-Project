@@ -1,6 +1,6 @@
 # Milestone 2 — Accounts module (users, organizer_profiles)
 
-**Responsible member:** Demir Demirtaş (team leader; student ID: __________)
+**Responsible member:** Demir Demirtaş (150240093), team leader
 **Team:** Data Menders — Local Event Discovery & Ticketing Platform
 **Requirements covered:** FR-01, FR-02, FR-03, FR-04, NFR-01, NFR-02
 **Tables:** `users`, `organizer_profiles` (SQL: `sql/schema.sql`, section "Demir Demirtaş")
@@ -10,15 +10,17 @@ uses the same columns as the template table, so rows can be copied straight into
 IDs with a letter (DR-U1, Q-U1) are temporary and are renumbered when the team document is merged.
 Table numbers 1–2 follow the order in `schema.sql` (Demir 1–2, Ufuk 3–4, Mustafa 5–6, Salih 7–8, Bünyamin 9–10).
 
-> **Requirement wording.** FR-01 register, FR-02 log in / log out, FR-03 manage own account (update name/password,
-> deactivate or delete), FR-04 apply to become an organizer and have the application reviewed by an admin.
-> NFR-01 secure credential and session handling, NFR-02 role-based access control. Check the exact wording against the
-> Milestone 1 proposal before submission.
+> **Requirements from the Milestone 1 proposal (Section 4–5):** FR-01 register with full name, e-mail and password,
+> one account per e-mail; FR-02 log in / log out, role-based menus and pages, protected pages require login; FR-03 update
+> name and password, deactivate or delete the account; FR-04 apply to become an organizer (organization name,
+> description, contact details), follow the application status, admin approves or rejects. NFR-01 salted Werkzeug
+> hashes, HttpOnly cookie, 30-minute inactivity timeout; NFR-02 redirect to login / HTTP 403 for a wrong role or another
+> organizer's event.
 >
-> **Assumed columns from other modules** (same assumptions as Ufuk's and Salih's documents):
-> `events(event_id PK, organizer_id FK → organizer_profiles(user_id), venue_id FK, category_id FK, title, start_time, end_time, status)`;
-> `follows(user_id FK → users, organizer_id FK → organizer_profiles(user_id))`;
-> `favorites(user_id FK → users, event_id FK → events)`. To be confirmed with Mustafa and Bünyamin.
+> **Columns used from other modules** (confirmed against the merged `schema.sql`):
+> `events(event_id PK, organizer_id FK → organizer_profiles(user_id) ON DELETE RESTRICT, venue_id FK, category_id FK, title, start_time, end_time, status IN ('draft', 'published', 'cancelled'))`;
+> `follows(user_id FK → users, organizer_id FK → organizer_profiles(user_id))` and
+> `favorites(user_id FK → users, event_id FK → events)`, both with ON DELETE CASCADE.
 
 ---
 
@@ -27,7 +29,7 @@ Table numbers 1–2 follow the order in `schema.sql` (Demir 1–2, Ufuk 3–4, M
 | Entity | Purpose / information represented | Related FR ID(s) |
 |---|---|---|
 | User | Every registered account on the platform: e-mail (login name), password hash, full name, role (attendee, organizer or admin), whether the account is active, when it was created and, if the account was deleted, when. Admins, organizers and attendees are the same entity distinguished by `role`, because they share the same login data and an attendee can later become an organizer. | FR-01, FR-02, FR-03, FR-07, NFR-01, NFR-02 |
-| Organizer Profile | The public organization information of an organizer (organization name, description, website, contact phone) together with the life cycle of the organizer application: when it was submitted, whether it is pending, approved or rejected, when it was reviewed and by which admin. Only users with an approved profile may publish events. | FR-04, FR-06, FR-09, FR-17 |
+| Organizer Profile | The public organization information of an organizer (organization name, description, website, contact phone) together with the life cycle of the organizer application: when it was submitted, whether it is pending, approved or rejected, when it was reviewed and by which admin. Only users with an approved profile may publish events. | FR-04, FR-09, FR-17 |
 
 No separate Admin, Organizer or Attendee entities are needed: they would repeat the same attributes and make role
 changes (FR-04, FR-07) a move between tables. No Session or Login History entity is stored: Flask keeps the session in a
@@ -96,9 +98,10 @@ erDiagram
     }
 ```
 
-In the Chen notation used in the lectures (Week 7), Organizer Profile is drawn as a subclass of User
-(ISA, partial and disjoint: most users are not organizers), or equivalently as a weak entity identified by its owner
-User. Either way it is translated to a table whose primary key is also the foreign key to `users`.
+In the Chen notation used in the lectures, Organizer Profile is a weak entity of User: it cannot exist without its
+owner and is identified by the owner's key (1:1 identifying relationship). It is not drawn as an ISA subclass, because a
+pending or rejected profile belongs to an attendee, not to an organizer. It is translated to a table whose primary key
+is also the foreign key to `users`.
 
 ### 3.2 Relationship details
 
@@ -139,7 +142,7 @@ Business rules that come with these relationships:
 |---|---|---|
 | User (strong entity) | users | One row per account with surrogate key `user_id` (INT AUTO_INCREMENT). `email` is a second candidate key (UNIQUE); it is not the PK because users may change it and it would be copied into every referencing table. |
 | User role hierarchy (attendee / organizer / admin) | users | Single-table mapping with the discriminator column `role` (CHECK IN three values), because the three roles share all attributes and change over time. Organizer-only attributes are moved to `organizer_profiles` instead of nullable columns in `users`. |
-| Organizer Profile (ISA subclass / weak entity of User) | organizer_profiles | Mapped with the owner's key as its own key: `user_id` is both PK and FK → `users(user_id)`. This guarantees the 1:1 cardinality without an extra UNIQUE column. ON DELETE CASCADE because a profile cannot exist without its user. |
+| Organizer Profile (weak entity of User, 1:1 identifying) | organizer_profiles | Mapped with the owner's key as its own key: `user_id` is both PK and FK → `users(user_id)`. This guarantees the 1:1 cardinality without an extra UNIQUE column. ON DELETE CASCADE because a profile cannot exist without its user. |
 | User has Organizer Profile (1:1) | users, organizer_profiles | No separate table; represented by the shared key above. The FK is placed on the optional-total side (`organizer_profiles`), so attendees need no NULL column. |
 | Admin reviews Organizer Profile (1:N) | users, organizer_profiles | FK `reviewed_by` → `users(user_id)` on the N side, nullable because pending applications have no reviewer. ON DELETE RESTRICT keeps the audit trail; admin accounts are deactivated instead of deleted. |
 | Organizer Profile organizes Event (1:N) | organizer_profiles, events | FK `events.organizer_id` → `organizer_profiles(user_id)` (Mustafa). Referencing the profile instead of `users` lets the DBMS guarantee that only users with a profile can be organizers. ON DELETE RESTRICT is proposed. |
@@ -209,6 +212,8 @@ Table-level constraint: `CHECK ((status = 'pending' AND reviewed_at IS NULL AND 
   RESTRICT foreign keys of the other modules block DELETE, and the account is anonymized in one UPDATE: e-mail becomes
   `deleted-<id>@deleted.invalid`, name becomes "Deleted user", the password hash is replaced by the hash of a random
   secret, `is_active = FALSE` and `deleted_at = NOW()`. Order and sales history stay correct and no personal data is kept.
+  An organizer with upcoming published events can neither delete the account nor be demoted by an admin until those
+  events are cancelled (FR-10).
 - **Role consistency.** Approving an application updates `organizer_profiles` and `users.role` in one transaction.
   A user cannot become an organizer only because a profile row exists. This cross-table rule cannot be a CHECK
   constraint; Q-U4 is the audit query that must always return zero rows.
@@ -241,15 +246,15 @@ schema and was tested; see the test script `tests/test_accounts_module.py`.
 |---|---|---|---|---|---|
 | Register | C | Guest | users | FR-01, NFR-01 | Validate name, e-mail format and password length; INSERT a row with the lower-cased e-mail, the password hash and role 'attendee'. A UNIQUE violation is shown as "e-mail already registered". (Implemented.) |
 | Log in / log out | R | Guest / any user | users | FR-02, NFR-01 | SELECT the hash, role and active flag by e-mail; compare the hash; refuse inactive accounts; store `user_id` and `role` in the session. Logout clears the session. (Implemented.) |
-| View my account | R | Any logged-in user | users, organizer_profiles | FR-03 | SELECT the user's own row with a LEFT JOIN to the profile (organizer status if any). `password_hash` is never selected. |
-| Update name / change password | U | Any logged-in user | users | FR-03, NFR-01 | UPDATE `full_name`, or, after the current password is verified, UPDATE `password_hash`, WHERE `user_id` = session user and the account is not deleted. |
-| Deactivate my account | U | Any logged-in user | users | FR-03 | UPDATE `is_active = FALSE`; the session is cleared. An admin can reactivate it (FR-07). |
-| Delete my account | D / U | Any logged-in user | users (+ cascade to organizer_profiles, follows, favorites) | FR-03 | In one transaction run Q-U3. If nothing references the user, DELETE the row. Otherwise anonymize it (UPDATE e-mail, name, hash, `is_active`, `deleted_at`) and clear the profile's contact fields. |
+| View my account and application status | R | Attendee, Organizer | users, organizer_profiles | FR-03, FR-04 | SELECT the user's own row with a LEFT JOIN to the profile, so an applicant can follow the status of the application (pending / approved / rejected, FR-04). `password_hash` is never selected. |
+| Update name / change password | U | Attendee, Organizer | users | FR-03, NFR-01 | UPDATE `full_name`, or, after the current password is verified, UPDATE `password_hash`, WHERE `user_id` = session user and the account is not deleted. |
+| Deactivate my account | U | Attendee, Organizer | users | FR-03 | UPDATE `is_active = FALSE`; the session is cleared. An admin can reactivate it (FR-07). |
+| Delete my account | D / U | Attendee, Organizer | users (+ cascade to organizer_profiles, follows, favorites) | FR-03 | In one transaction run Q-U3. If nothing references the user, DELETE the row. Otherwise anonymize it (UPDATE e-mail, name, hash, `is_active`, `deleted_at`) and clear the profile's contact fields. An organizer with upcoming published events cannot delete the account until those events are cancelled (FR-10). |
 | Apply to become organizer | C | Attendee | organizer_profiles | FR-04 | INSERT a 'pending' profile with organization name, description, website and phone for the session user. A rejected user re-applies with an UPDATE of the same row back to 'pending'. |
 | Review applications | R | Admin | organizer_profiles, users, orders | FR-04, NFR-02 | List pending applications with applicant data, waiting time and activity (Q-U1). |
 | Approve / reject application | U | Admin | organizer_profiles, users | FR-04, NFR-02 | Approve in one transaction: lock the pending profile with `SELECT … FOR UPDATE`, set `status = 'approved'`, `reviewed_at`, `reviewed_by`, and set `users.role = 'organizer'`. Reject: one UPDATE of status and review fields. Both affect 0 rows if the application is no longer pending (double click / two admins). |
 | Edit organizer profile | U | Organizer | organizer_profiles | FR-04 | UPDATE description, website, contact phone WHERE `user_id` = session user AND `status = 'approved'`. |
-| View organizer page | R | Everyone | organizer_profiles, users, events, follows | FR-04, FR-09, FR-17 | SELECT an approved, active organizer's public data with upcoming event and follower counts (Q-U5). |
+| View organizer page | R | Guest, Attendee (everyone) | organizer_profiles, users, events, follows | FR-04, FR-09, FR-17 | SELECT an approved, active organizer's public data with upcoming event and follower counts (Q-U5). |
 
 All SQL is parameterized (`%s` placeholders via `app/db.py`) and the role checks use the decorators in `app/auth/decorators.py`.
 
@@ -422,7 +427,8 @@ and CTEs/subqueries for the reporting queries. Flask accesses it with raw parame
 
 ### 10.2 Milestone 1 Scope Changes (accounts part)
 
-No new feature is added. Refinements made during the design:
+No significant changes: the two tables were listed in the Milestone 1 proposal (Section 2.3) and every requirement
+FR-01–FR-04, NFR-01–NFR-02 is kept as written. Refinements made during the design:
 - `users.deleted_at` added to separate deleted accounts from deactivated ones; deleted accounts referenced by
   sales history are anonymized instead of physically deleted (FR-03).
 - `organizer_profiles.approved_at` renamed to `reviewed_at` and `reviewed_by` added, so that rejected applications
@@ -434,10 +440,9 @@ No new feature is added. Refinements made during the design:
 
 ## Notes for the team (not part of the template)
 
-1. **Mustafa:** please make `events.organizer_id` reference `organizer_profiles(user_id)` with ON DELETE RESTRICT.
-   Q-U3 and Q-U5 assume `events.organizer_id`, `events.status = 'published'` and `events.start_time`.
-2. **Bünyamin:** Q-U5 assumes `follows(user_id, organizer_id)` with `organizer_id` → `organizer_profiles(user_id)`.
-   Please use ON DELETE CASCADE from `users` in `follows` and `favorites`, so that deleting an unused account works.
+1. **Mustafa:** done — `events.organizer_id` references `organizer_profiles(user_id)` with ON DELETE RESTRICT.
+2. **Bünyamin:** done — `follows` and `favorites` use ON DELETE CASCADE. Still to add (team report, Section 6):
+   `CHECK (user_id <> organizer_id)` in `follows` and the matching filter in the `data.sql` sample follows.
 3. **Ufuk (FR-07):** suspension = `is_active = FALSE`; do not reactivate rows with `deleted_at IS NOT NULL`. Admin role
    changes must keep Q-U4 empty (e.g., demoting an organizer must be handled together with their profile).
 4. **Everyone:** `organizer_profiles.approved_at` no longer exists — it is `reviewed_at` now (nobody else used it).
