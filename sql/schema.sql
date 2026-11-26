@@ -19,9 +19,13 @@ CREATE TABLE users
   role           VARCHAR(20)   NOT NULL DEFAULT 'attendee',
   is_active      BOOLEAN       NOT NULL DEFAULT TRUE,
   created_at     DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_at     DATETIME,
   PRIMARY KEY (user_id),
   UNIQUE (email),
-  CHECK (role IN ('admin', 'organizer', 'attendee'))
+  CHECK (role IN ('admin', 'organizer', 'attendee')),
+  CHECK (is_active IN (0, 1)),
+  CHECK (CHAR_LENGTH(TRIM(full_name)) > 0),
+  CHECK (deleted_at IS NULL OR (is_active = FALSE AND deleted_at >= created_at))
  );
 
 CREATE TABLE organizer_profiles
@@ -32,12 +36,20 @@ CREATE TABLE organizer_profiles
   contact_phone      VARCHAR(20),
   status             VARCHAR(20)   NOT NULL DEFAULT 'pending',
   applied_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  approved_at        DATETIME,
+  reviewed_at        DATETIME,
+  reviewed_by        INT,
   PRIMARY KEY (user_id),
   UNIQUE (organization_name),
   FOREIGN KEY (user_id) REFERENCES users (user_id)
      ON DELETE CASCADE,
-  CHECK (status IN ('pending', 'approved', 'rejected'))
+  FOREIGN KEY (reviewed_by) REFERENCES users (user_id)
+     ON DELETE RESTRICT,
+  CHECK (status IN ('pending', 'approved', 'rejected')),
+  CHECK (CHAR_LENGTH(TRIM(organization_name)) > 0),
+  CHECK ((status = 'pending'  AND reviewed_at IS NULL     AND reviewed_by IS NULL)
+      OR (status <> 'pending' AND reviewed_at IS NOT NULL AND reviewed_by IS NOT NULL)),
+  CHECK (reviewed_at IS NULL OR reviewed_at >= applied_at),
+  CHECK (reviewed_by IS NULL OR reviewed_by <> user_id)
  );
 
 -- =====================================================================
