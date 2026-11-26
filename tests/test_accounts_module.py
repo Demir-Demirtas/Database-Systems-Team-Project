@@ -64,6 +64,7 @@ CREATE TABLE favorites
   FOREIGN KEY (event_id) REFERENCES events (event_id) ON DELETE CASCADE);
 """
 # Rows for the other modules' tables, used only by the tests below.
+# Other members' sample follows/favorites are cleared first so the expected counts are exact.
 FIXTURES = """
 INSERT INTO venues (venue_id, name, address, city, capacity, created_by) VALUES
  (1, 'Test Hall', 'Test St. 1', 'Istanbul', 500, 1);
@@ -82,6 +83,8 @@ INSERT INTO orders (order_id, user_id, payment_method, status, created_at, cance
  (4, 2, 'debit_card',  'paid',      '2026-09-25 10:00:00', NULL);
 INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES
  (1, 1, 'ABCDEFGHJKLM'), (2, 1, 'NPQRSTUVWXYZ'), (3, 1, '23456789ABCD'), (4, 1, 'EFGHJKLMNPQR');
+DELETE FROM follows;
+DELETE FROM favorites;
 INSERT INTO follows (user_id, organizer_id) VALUES (2, 4), (5, 4), (6, 4), (2, 3);
 """
 
