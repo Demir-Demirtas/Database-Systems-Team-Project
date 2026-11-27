@@ -67,7 +67,10 @@ CREATE TABLE venues
   FOREIGN KEY (created_by) REFERENCES users (user_id)
      ON DELETE RESTRICT,
   CHECK (capacity > 0),
-  CHECK (is_active IN (0, 1))
+  CHECK (is_active IN (0, 1)),
+  CHECK (CHAR_LENGTH(TRIM(name)) > 0),
+  CHECK (CHAR_LENGTH(TRIM(address)) > 0),
+  CHECK (CHAR_LENGTH(TRIM(city)) > 0)
  );
 
 CREATE TABLE event_categories
@@ -77,7 +80,8 @@ CREATE TABLE event_categories
   is_active    BOOLEAN       NOT NULL DEFAULT TRUE,
   PRIMARY KEY (category_id),
   UNIQUE (name),
-  CHECK (is_active IN (0, 1))
+  CHECK (is_active IN (0, 1)),
+  CHECK (CHAR_LENGTH(TRIM(name)) > 0)
  );
 
 
