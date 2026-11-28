@@ -12,6 +12,30 @@ bp = Blueprint("auth", __name__)
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
+@bp.before_app_request
+def refresh_session_user():
+    """DR-02, NFR-02: read role and is_active from the database on every request.
+
+    The session only remembers who is logged in. If an admin suspends a user,
+    deletes the account or changes the role, the next request already sees it.
+    """
+    user_id = session.get("user_id")
+    if user_id is None or request.endpoint == "static":
+        return None
+    user = query(
+        "SELECT full_name, role, is_active FROM users WHERE user_id = %s",
+        (user_id,),
+        one=True,
+    )
+    if user is None or not user["is_active"]:
+        session.clear()
+        flash("Your session has ended because this account is no longer active.", "warning")
+        return redirect(url_for("auth.login"))
+    session["full_name"] = user["full_name"]
+    session["role"] = user["role"]
+    return None
+
+
 @bp.route("/register", methods=["GET", "POST"])
 def register():
     """FR-01: a guest registers as an attendee."""
