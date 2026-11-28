@@ -67,7 +67,8 @@ CROSS JOIN (
 ) op
 LEFT JOIN follows existing
   ON existing.user_id = u.user_id AND existing.organizer_id = op.user_id
-WHERE existing.user_id IS NULL;
+WHERE existing.user_id IS NULL
+  AND u.user_id <> op.user_id;
 
 INSERT INTO favorites (user_id, event_id, created_at)
 SELECT u.user_id, e.event_id, NOW()
