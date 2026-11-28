@@ -505,6 +505,24 @@ def test_flask():
     r = login("admin@example.com", "DemoPass123!", next_url="//evil.example.com")
     check("open redirect via ?next=//… is blocked", r.status_code == 302 and "evil" not in r.headers["Location"])
     check("admin can open /admin/", c.get("/admin/").status_code == 200)
+    c.get("/auth/logout")
+
+    # DR-02: role and is_active are read from the database on every request
+    login("ayse.yilmaz@example.com", "DemoPass123!")
+    cur.execute("UPDATE users SET role = 'admin' WHERE user_id = 2")
+    check("role change in the DB applies on the next request (no re-login)",
+          c.get("/admin/").status_code == 200)
+    cur.execute("UPDATE users SET role = 'attendee' WHERE user_id = 2")
+    check("role taken back in the DB gives 403 on the next request",
+          c.get("/admin/").status_code == 403)
+    cur.execute("UPDATE users SET is_active = FALSE WHERE user_id = 2")
+    r = c.get("/")
+    with c.session_transaction() as s:
+        check("suspending a logged-in user ends the session on the next request",
+              r.status_code == 302 and "/auth/login" in r.headers["Location"] and "user_id" not in s)
+    cur.execute("UPDATE users SET is_active = TRUE WHERE user_id = 2")
+    check("static file requests skip the check and still work when logged in",
+          c.get("/static/does-not-exist.css").status_code == 404)
     conn.close()
 
 
