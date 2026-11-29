@@ -186,6 +186,7 @@ CREATE TABLE follows
      ON DELETE CASCADE,
   FOREIGN KEY (organizer_id) REFERENCES organizer_profiles (user_id)
      ON DELETE CASCADE,
+  CHECK (user_id <> organizer_id),
   INDEX idx_follows_organizer (organizer_id)
  ) ENGINE=InnoDB;
 

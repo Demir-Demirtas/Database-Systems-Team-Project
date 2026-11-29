@@ -116,7 +116,7 @@ Purpose: Stores organizer follows. Responsible member: Bünyamin Tokdemir.
 | organizer_id | INT | Composite PK; FK → organizer_profiles(user_id) | NOT NULL; ON DELETE CASCADE. |
 | created_at | DATETIME | — | NOT NULL; DEFAULT CURRENT_TIMESTAMP. |
 
-PRIMARY KEY (user_id, organizer_id) prevents duplicate follows. INDEX idx_follows_organizer (organizer_id) supports follower counts and reverse lookup.
+PRIMARY KEY (user_id, organizer_id) prevents duplicate follows, and the table-level CHECK (user_id <> organizer_id) prevents an organizer from following themselves. INDEX idx_follows_organizer (organizer_id) supports follower counts and reverse lookup.
 
 ### Table 10 favorites
 
@@ -138,7 +138,7 @@ The application checks current account activity, organizer approval, event visib
 
 | Table / entity | Source or generation method | Estimated rows | Relationship / realism considerations |
 |---|---|---|---|
-| follows | Generated with Python random and a fixed seed, using existing parent IDs. | Approximately 10,000, bounded by available unique pairs. | Sample active users and approved active organizers without duplicate pairs. Include users with no follows and organizers with varying popularity. |
+| follows | Generated with Python random and a fixed seed, using existing parent IDs. | Approximately 10,000, bounded by available unique pairs. | Sample active users and approved active organizers without duplicate pairs or self-follows. Include users with no follows and organizers with varying popularity. |
 | favorites | Same method after event population. | Approximately 20,000, bounded by available unique pairs. | Sample published events and active users. Include overlapping preferences, unsaved events and users with no favorites. |
 
 Load users and organizer profiles first, then venues/categories, events/ticket types, orders/tickets and social rows. Creation times follow both parent creation dates and organizer approval where applicable, and precede the dataset snapshot. Use a consistent timezone. Cancellation examples retain favorites created before cancellation. No public dataset is required.
@@ -147,7 +147,7 @@ Load users and organizer profiles first, then venues/categories, events/ticket t
 
 | Operation / scenario | C / R / U / D | User role | Affected tables | Related FR ID(s) | Database Interaction / Description |
 |---|---|---|---|---|---|
-| Follow organizer | C | Active registered user | follows; users, organizer_profiles | FR-17 | Check account/organizer eligibility; INSERT the authenticated user's pair. Duplicate pairs leave the existing row unchanged. |
+| Follow organizer | C | Active registered user | follows; users, organizer_profiles | FR-17 | Check account/organizer eligibility; INSERT the authenticated user's pair. Duplicate pairs leave the existing row unchanged; a self-follow is rejected by the CHECK. |
 | List followed organizers | R | Relationship owner | follows, organizer_profiles, users | FR-17 | SELECT the user's follows with organizer details and current status. |
 | Unfollow organizer | D | Relationship owner | follows | FR-17 | DELETE by authenticated user_id and organizer_id. |
 | Save event | C | Active registered user | favorites; events, organizer_profiles, users | FR-18 | Check publication and organizer eligibility; INSERT the authenticated user's pair. |
@@ -180,7 +180,7 @@ MySQL 8.4 with InnoDB supports the required foreign keys, composite keys, transa
 
 ### 10.2 Milestone 1 Scope Changes
 
-The assigned four features and two tables are retained. Composite keys, timestamps, deletion rules and dashboard metrics refine the design. Category-based recommendations are proposed as a refinement of FR-19; no additional table is introduced.
+The assigned four features and two tables are retained. Composite keys, timestamps, deletion rules and dashboard metrics refine the design. Category-based recommendations are proposed as a refinement of FR-19; no additional table is introduced. Following, saving favorites and the personal feed are available to every logged-in user (attendees, organizers and admins), not only to attendees as listed in Milestone 1.
 
 ## 11. Pre-Submission Checklist
 
