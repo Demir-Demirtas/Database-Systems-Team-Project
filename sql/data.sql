@@ -75,6 +75,32 @@ INSERT INTO organizer_profiles
 -- Ufuk Talha Can Güngör — venues, event_categories
 -- =====================================================================
 
+-- 10 venues with fixed IDs for the events module.
+INSERT INTO venues
+ (venue_id, name, address, city, capacity, created_by, is_active) VALUES
+ (1, 'Mavi Sahne', 'Kadıköy, Moda Caddesi No: 12', 'İstanbul', 800, 3, TRUE),
+ (2, 'Kuzey Konser Salonu', 'Beşiktaş, Barbaros Bulvarı No: 45', 'İstanbul', 1500, 4, TRUE),
+ (3, 'Ada Kültür Merkezi', 'Üsküdar, Sahil Caddesi No: 18', 'İstanbul', 650, 10, TRUE),
+ (4, 'Anadolu Kongre Merkezi', 'Çankaya, Kültür Sokak No: 8', 'Ankara', 1200, 3, TRUE),
+ (5, 'Rota Atölye Merkezi', 'Beyoğlu, Galata Sokak No: 21', 'İstanbul', 250, 9, TRUE),
+ (6, 'Yeşil Açık Hava Sahnesi', 'Konak, Park Caddesi No: 32', 'İzmir', 2500, 4, TRUE),
+ (7, 'Pera Etkinlik Salonu', 'Beyoğlu, Meşrutiyet Caddesi No: 16', 'İstanbul', 500, 9, TRUE),
+ (8, 'Trakya Kültür Salonu', 'Süleymanpaşa, Cumhuriyet Caddesi No: 24', 'Tekirdağ', 700, 10, TRUE),
+ (9, 'Akdeniz Sanat Merkezi', 'Muratpaşa, Sanat Sokak No: 10', 'Antalya', 900, 3, TRUE),
+ (10, 'Ufuk Performans Merkezi', 'Nilüfer, Kültür Caddesi No: 36', 'Bursa', 1000, 4, TRUE);
+
+-- 8 active event categories with fixed IDs.
+INSERT INTO event_categories
+ (category_id, name, description, is_active) VALUES
+ (1, 'Concert', 'Live music performances and concerts.', TRUE),
+ (2, 'Theatre', 'Theatre plays and stage performances.', TRUE),
+ (3, 'Workshop', 'Educational and interactive workshops.', TRUE),
+ (4, 'Festival', 'Music, culture and community festivals.', TRUE),
+ (5, 'Exhibition', 'Art, photography and cultural exhibitions.', TRUE),
+ (6, 'Stand-up', 'Stand-up comedy performances.', TRUE),
+ (7, 'Sports', 'Sports competitions and physical activities.', TRUE),
+ (8, 'Conference', 'Conferences, seminars and professional talks.', TRUE);
+
 
 -- =====================================================================
 -- Mustafa Kerem Erten — events, ticket_types
