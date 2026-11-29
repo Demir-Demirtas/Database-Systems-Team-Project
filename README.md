@@ -29,7 +29,9 @@ app/
   static/css/
 sql/
   schema.sql         creates the database and all tables
-  data.sql           sample data
+  data.sql           sample data, one section per member (see "Sample data ID plan")
+  <module>_crud.sql  CRUD statements of each module, runnable in the MySQL client
+  <module>_queries.sql  complex queries planned in Milestone 2
 scripts/
   create_user.py     creates a user with a hashed password (e.g., the first admin)
 run.py               starts the development server
@@ -91,6 +93,42 @@ from app.auth.decorators import login_required, role_required
 @role_required("organizer", "admin")
 def new_event(): ...
 ```
+
+## Sample data ID plan
+
+`sql/data.sql` has one section per member, in the order the tables must be loaded.
+Write your rows only in your own section and use explicit IDs from the ranges below,
+so every section can reference the others without guessing.
+
+| Order | Table | IDs | Rules | Owner |
+|---|---|---|---|---|
+| 1 | users | 1–40 | 1 admin · 3, 4, 9, 10 organizers · 2 and 11–40 active attendees · 5 pending applicant · 6 rejected applicant · 7 deactivated · 8 deleted | Demir |
+| 1 | organizer_profiles | 3, 4, 9, 10 approved · 5 pending · 6 rejected | Only approved organizers own events and can be followed | Demir |
+| 2 | venues | 1–10 | `created_by` ∈ {3, 4, 9, 10} | Ufuk |
+| 2 | event_categories | 1–8 | All active | Ufuk |
+| 3 | events | 1–30 | `organizer_id` ∈ {3, 4, 9, 10}, `venue_id` 1–10, `category_id` 1–8; past and upcoming events, several statuses; `created_at` in the past | Mustafa |
+| 3 | ticket_types | 1–60 | 1–3 per event; total quota of an event ≤ venue capacity | Mustafa |
+| 4 | orders | 1–40 | `user_id` ∈ {2, 11–40}; some cancelled | Yiğit |
+| 4 | tickets | 1–80 | Only ticket types of published events; sold tickets ≤ quota | Yiğit |
+| 5 | follows, favorites | — | Active users only (not 7 or 8); favorites on events 1–30 | Bünyamin |
+
+Users 7 and 8 are special test cases: do not reference them in other sections.
+Every row must satisfy the constraints in `schema.sql`; check with a fresh load:
+
+```bash
+mysql -u root -p < sql/schema.sql
+mysql -u root -p data_menders < sql/data.sql
+```
+
+### SQL files per module
+
+Put the raw SQL of your module in `sql/` so it can be run and shown without Flask:
+
+- `sql/<module>_crud.sql` — at least one INSERT, SELECT, UPDATE and DELETE on your tables,
+  runnable in the MySQL client and leaving the sample data unchanged at the end
+  (example: `sql/accounts_crud.sql`).
+- `sql/<module>_queries.sql` — the complex queries planned in Milestone 2
+  (examples: `sql/accounts_queries.sql`, `sql/social_queries.sql`).
 
 ## Git workflow
 

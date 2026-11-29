@@ -175,10 +175,10 @@ def test_load():
     conn = connect(TEST_DB)
     cur = conn.cursor()
     cur.execute("SELECT COUNT(*) FROM users")
-    check("8 demo users loaded", cur.fetchone()[0] == 8)
+    check("40 demo users loaded", cur.fetchone()[0] == 40)
     cur.execute("SELECT status, COUNT(*) FROM organizer_profiles GROUP BY status ORDER BY status")
-    check("4 demo profiles (2 approved, 1 pending, 1 rejected)",
-          cur.fetchall() == [("approved", 2), ("pending", 1), ("rejected", 1)])
+    check("6 demo profiles (4 approved, 1 pending, 1 rejected)",
+          cur.fetchall() == [("approved", 4), ("pending", 1), ("rejected", 1)])
     cur.execute("SELECT password_hash FROM users WHERE user_id = 2")
     check("demo password 'DemoPass123!' matches stored hash",
           check_password_hash(cur.fetchone()[0], "DemoPass123!"))
@@ -376,24 +376,24 @@ def test_document_sql():
     conn = connect(TEST_DB)
     cur = conn.cursor(dictionary=True)
     cur.execute("INSERT INTO users (user_id, email, password_hash, full_name, created_at) VALUES "
-                "(20, 'old.applicant@example.com', 'x', 'Old Applicant', '2026-08-01 00:00:00'),"
-                "(21, 'inactive.applicant@example.com', 'x', 'Inactive', '2026-08-01 00:00:00')")
-    cur.execute("UPDATE users SET is_active = FALSE WHERE user_id = 21")
+                "(901, 'old.applicant@example.com', 'x', 'Old Applicant', '2026-08-01 00:00:00'),"
+                "(902, 'inactive.applicant@example.com', 'x', 'Inactive', '2026-08-01 00:00:00')")
+    cur.execute("UPDATE users SET is_active = FALSE WHERE user_id = 902")
     cur.execute("INSERT INTO organizer_profiles (user_id, organization_name, applied_at) VALUES "
-                "(20, 'Eski Başvuru', '2026-08-02 00:00:00'), (21, 'Pasif Başvuru', '2026-08-02 00:00:00')")
+                "(901, 'Eski Başvuru', '2026-08-02 00:00:00'), (902, 'Pasif Başvuru', '2026-08-02 00:00:00')")
     cur.execute(q["Q-U1"])
     rows = cur.fetchall()
     check("Q-U1: only active pending applicants, oldest first",
-          [r["user_id"] for r in rows] == [20, 5], [r["user_id"] for r in rows])
+          [r["user_id"] for r in rows] == [901, 5], [r["user_id"] for r in rows])
     check("Q-U1: paid_orders counts only paid orders (user 5: 2 paid, 1 cancelled)",
           rows[-1]["paid_orders"] == 2 and rows[0]["paid_orders"] == 0 and rows[0]["days_waiting"] > 0)
 
     cur.execute(q["Q-U2"], ("2026-09-01", "2026-10-01"))
     rows = cur.fetchall()
     sept = rows[0] if rows else {}
-    check("Q-U2: September 2026 — 8 users, 4 applications, 2 approved, 1 rejected, 66.7 %",
-          len(rows) == 1 and sept["new_users"] == 8 and sept["applications"] == 4 and sept["approved"] == 2
-          and sept["rejected"] == 1 and float(sept["approval_rate_pct"]) == 66.7, rows)
+    check("Q-U2: September 2026 — 13 users, 6 applications, 4 approved, 1 rejected, 80.0 %",
+          len(rows) == 1 and sept["new_users"] == 13 and sept["applications"] == 6 and sept["approved"] == 4
+          and sept["rejected"] == 1 and float(sept["approval_rate_pct"]) == 80.0, rows)
     cur.execute(q["Q-U2"], ("2026-08-01", "2026-09-01"))
     aug = cur.fetchall()
     check("Q-U2: month with only pending applications gives NULL rate, not division by zero",
@@ -411,7 +411,7 @@ def test_document_sql():
     rows = cur.fetchall()
     got = [(r["user_id"], r["upcoming_events"], r["followers"]) for r in rows]
     check("Q-U5: approved organizers, upcoming published events only, most followed first",
-          got == [(4, 0, 3), (3, 2, 1)], got)
+          got == [(4, 0, 3), (3, 2, 1), (9, 0, 0), (10, 0, 0)], got)
     conn.close()
 
 
