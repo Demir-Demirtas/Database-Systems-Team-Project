@@ -27,6 +27,8 @@ JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
 JOIN events e ON e.event_id = tt.event_id
 JOIN event_categories c ON c.category_id = e.category_id
 WHERE o.status = 'paid'
+  AND o.created_at >= @date_from
+  AND o.created_at < @date_to
 GROUP BY YEAR(o.created_at), MONTH(o.created_at),
          c.category_id, c.name
 ORDER BY sale_year, sale_month, total_revenue DESC;
@@ -69,6 +71,8 @@ WITH EventOccupancy AS (
     LEFT JOIN orders o ON o.order_id = t.order_id
                       AND o.status = 'paid'
     WHERE e.status = 'published'
+      AND e.start_time >= @date_from
+      AND e.start_time < @date_to
     GROUP BY v.venue_id, v.name, e.event_id, v.capacity
 )
 SELECT venue_id,
@@ -94,6 +98,8 @@ FROM orders o
 JOIN tickets t ON t.order_id = o.order_id
 JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
 WHERE o.status = 'paid'
+  AND o.created_at >= @date_from
+  AND o.created_at < @date_to
 GROUP BY YEAR(o.created_at), MONTH(o.created_at)
 ORDER BY sale_year, sale_month;
 
