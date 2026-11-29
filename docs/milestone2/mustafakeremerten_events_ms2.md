@@ -97,7 +97,7 @@ erDiagram
 
 My module has no 1:1 relationship. The one 1:1 relationship of the project (users and organizer_profiles) belongs to Demir.
 
-Two rules cannot be written as a constraint in one table and are checked in the application: the sales period of a ticket type must end before the event starts, and the total quota of an event should not be above the venue capacity (a warning is shown).
+Two rules cannot be written as a constraint in one table and are checked in the application: the sales period of a ticket type must end before the event starts, and the total quota of an event must not be above the venue capacity (the operation is refused and a warning message is shown).
 
 ## 4. Mapping to relational tables
 
