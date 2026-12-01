@@ -1,0 +1,203 @@
+-- Ticketing module: CRUD on orders and tickets (Salih Yiğit Dönmez)
+-- FR-13 to FR-16, NFR-07, NFR-08. The app passes the values as %s parameters;
+-- here they are variables so the file can be run directly:
+--   mysql -u root -p data_menders < sql/orders_crud.sql
+-- Run after schema.sql and data.sql. The demo orders are deleted at the end,
+-- so the sample data stays the same.
+
+USE data_menders;
+SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+SET @buyer = 2;
+SET @pay   = 'credit_card';
+
+-- Find a ticket type that can be bought now: published event that has not
+-- started, sales period open, at least 3 seats left (the demo buys 2 + 1).
+SET @tt = NULL;
+SELECT tt.ticket_type_id, tt.event_id, e.organizer_id
+INTO @tt, @event_id, @organizer
+FROM ticket_types tt
+JOIN events e ON e.event_id = tt.event_id
+WHERE e.status = 'published' AND e.start_time > NOW()
+  AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+  AND tt.quota - (SELECT COUNT(*) FROM tickets t
+                  JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                  WHERE t.ticket_type_id = tt.ticket_type_id) >= 3
+ORDER BY tt.ticket_type_id
+LIMIT 1;
+SELECT @tt AS ticket_type_id, @event_id AS event_id, @organizer AS organizer_id;
+
+-- Remaining seats before buying
+SELECT tt.ticket_type_id, tt.name, tt.quota, tt.quota - COUNT(o.order_id) AS remaining
+FROM ticket_types tt
+LEFT JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
+LEFT JOIN orders  o ON o.order_id = t.order_id AND o.status = 'paid'
+WHERE tt.ticket_type_id = @tt
+GROUP BY tt.ticket_type_id, tt.name, tt.quota;
+
+-- ---------------------------------------------------------------------
+-- C  Buy 2 tickets (FR-13, NFR-07, NFR-08)
+-- ---------------------------------------------------------------------
+-- Everything happens in one transaction. FOR UPDATE locks the ticket type,
+-- so if two people buy at the same time the second one waits and then sees
+-- the updated count. This is how we avoid selling more than the quota.
+-- In the app the codes are random (Python secrets); here they are fixed.
+SET @qty = 2;
+START TRANSACTION;
+SELECT ticket_type_id FROM ticket_types WHERE ticket_type_id = @tt FOR UPDATE;
+
+SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
+              AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+              AND tt.quota - (SELECT COUNT(*) FROM tickets t
+                              JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                              WHERE t.ticket_type_id = tt.ticket_type_id) >= @qty
+           FROM ticket_types tt
+           JOIN events e ON e.event_id = tt.event_id
+           WHERE tt.ticket_type_id = @tt);
+
+INSERT INTO orders (user_id, payment_method)
+SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
+SET @order_a = IF(ROW_COUNT() = 1, LAST_INSERT_ID(), NULL);
+
+INSERT INTO tickets (order_id, ticket_type_id, ticket_code)
+SELECT @order_a, @tt, c.code
+FROM (SELECT 'DEMQCRUDAAA2' AS code UNION ALL SELECT 'DEMQCRUDAAA3') c
+WHERE @order_a IS NOT NULL;
+COMMIT;
+
+-- Remaining seats after buying (2 less)
+SELECT tt.ticket_type_id, tt.name, tt.quota, tt.quota - COUNT(o.order_id) AS remaining
+FROM ticket_types tt
+LEFT JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
+LEFT JOIN orders  o ON o.order_id = t.order_id AND o.status = 'paid'
+WHERE tt.ticket_type_id = @tt
+GROUP BY tt.ticket_type_id, tt.name, tt.quota;
+
+-- ---------------------------------------------------------------------
+-- R  My orders and the ticket codes of one order (FR-14)
+-- ---------------------------------------------------------------------
+SELECT o.order_id, o.created_at, o.status, e.title, e.start_time,
+       COUNT(*) AS ticket_count, SUM(tt.price) AS total_amount,
+       CASE WHEN e.start_time > NOW() THEN 'upcoming' ELSE 'past' END AS period
+FROM orders o
+JOIN tickets t       ON t.order_id = o.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+WHERE o.user_id = @buyer
+GROUP BY o.order_id, o.created_at, o.status, e.title, e.start_time
+ORDER BY e.start_time DESC, o.order_id DESC;
+
+-- Order detail; user_id check so nobody can see someone else's tickets (NFR-02)
+SELECT t.ticket_id, t.ticket_code, tt.name AS ticket_type, tt.price, t.checked_in_at
+FROM orders o
+JOIN tickets t       ON t.order_id = o.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+WHERE o.order_id = @order_a AND o.user_id = @buyer
+ORDER BY t.ticket_id;
+
+-- ---------------------------------------------------------------------
+-- U  Cancel the order (FR-15)
+-- ---------------------------------------------------------------------
+-- Cancelling only changes the status, the order is not deleted.
+-- Allowed if the order is the user's own, still paid, the event has not
+-- started and no ticket is checked in. 0 rows means it was refused.
+UPDATE orders o
+SET o.status = 'cancelled', o.cancelled_at = NOW()
+WHERE o.order_id = @order_a AND o.user_id = @buyer AND o.status = 'paid'
+  AND NOT EXISTS (SELECT 1
+                  FROM tickets t
+                  JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                  JOIN events e        ON e.event_id = tt.event_id
+                  WHERE t.order_id = o.order_id
+                    AND (e.start_time <= NOW() OR t.checked_in_at IS NOT NULL));
+SELECT ROW_COUNT() AS cancelled_rows;
+
+-- The seats are back, because cancelled orders are not counted
+SELECT tt.ticket_type_id, tt.name, tt.quota, tt.quota - COUNT(o.order_id) AS remaining
+FROM ticket_types tt
+LEFT JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
+LEFT JOIN orders  o ON o.order_id = t.order_id AND o.status = 'paid'
+WHERE tt.ticket_type_id = @tt
+GROUP BY tt.ticket_type_id, tt.name, tt.quota;
+
+-- ---------------------------------------------------------------------
+-- C  Second order with 1 ticket, for the check-in demo
+-- ---------------------------------------------------------------------
+SET @qty = 1;
+START TRANSACTION;
+SELECT ticket_type_id FROM ticket_types WHERE ticket_type_id = @tt FOR UPDATE;
+SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
+              AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+              AND tt.quota - (SELECT COUNT(*) FROM tickets t
+                              JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                              WHERE t.ticket_type_id = tt.ticket_type_id) >= @qty
+           FROM ticket_types tt
+           JOIN events e ON e.event_id = tt.event_id
+           WHERE tt.ticket_type_id = @tt);
+INSERT INTO orders (user_id, payment_method)
+SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
+SET @order_b = IF(ROW_COUNT() = 1, LAST_INSERT_ID(), NULL);
+INSERT INTO tickets (order_id, ticket_type_id, ticket_code)
+SELECT @order_b, @tt, 'DEMQCRUDAAA4' FROM DUAL WHERE @order_b IS NOT NULL;
+COMMIT;
+
+-- ---------------------------------------------------------------------
+-- U  Check in a ticket at the entrance (FR-16, NFR-08)
+-- ---------------------------------------------------------------------
+-- A single UPDATE that only works if the ticket belongs to this organizer's
+-- event, the order is paid and the ticket was not used before. If the same
+-- ticket is scanned twice at the same time, only one scan can succeed.
+SET @code = 'DEMQCRUDAAA4';
+UPDATE tickets t
+JOIN orders o        ON o.order_id = t.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+SET t.checked_in_at = NOW()
+WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @organizer
+  AND o.status = 'paid' AND t.checked_in_at IS NULL;
+SELECT ROW_COUNT() AS first_scan;
+
+-- Scanning the same ticket again changes 0 rows, so it is rejected
+UPDATE tickets t
+JOIN orders o        ON o.order_id = t.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+SET t.checked_in_at = NOW()
+WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @organizer
+  AND o.status = 'paid' AND t.checked_in_at IS NULL;
+SELECT ROW_COUNT() AS second_scan;
+
+-- Reason shown to the organizer when a scan fails.
+-- DEMQCRUDAAA2 is from the cancelled order, ZZZZZZZZZZZZ does not exist.
+SELECT c.code,
+       COALESCE((SELECT CASE WHEN o.status = 'cancelled'     THEN 'order cancelled'
+                             WHEN t.checked_in_at IS NOT NULL THEN CONCAT('already used at ', t.checked_in_at)
+                             ELSE 'valid' END
+                 FROM tickets t
+                 JOIN orders o        ON o.order_id = t.order_id
+                 JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                 WHERE t.ticket_code = c.code AND tt.event_id = @event_id),
+                'unknown code for this event') AS result
+FROM (SELECT @code AS code UNION ALL SELECT 'DEMQCRUDAAA2' UNION ALL SELECT 'ZZZZZZZZZZZZ') c;
+
+-- An order with a checked-in ticket cannot be cancelled (0 rows)
+UPDATE orders o
+SET o.status = 'cancelled', o.cancelled_at = NOW()
+WHERE o.order_id = @order_b AND o.user_id = @buyer AND o.status = 'paid'
+  AND NOT EXISTS (SELECT 1
+                  FROM tickets t
+                  JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                  JOIN events e        ON e.event_id = tt.event_id
+                  WHERE t.order_id = o.order_id
+                    AND (e.start_time <= NOW() OR t.checked_in_at IS NOT NULL));
+SELECT ROW_COUNT() AS cancel_after_check_in;
+
+-- ---------------------------------------------------------------------
+-- D  Delete the demo orders (cleanup)
+-- ---------------------------------------------------------------------
+-- The app itself never deletes orders, it cancels them. This DELETE only
+-- cleans up the demo; the tickets are removed by ON DELETE CASCADE.
+DELETE FROM orders WHERE order_id IN (@order_a, @order_b);
+
+SELECT (SELECT COUNT(*) FROM orders  WHERE order_id IN (@order_a, @order_b)) AS orders_left,
+       (SELECT COUNT(*) FROM tickets WHERE order_id IN (@order_a, @order_b)) AS tickets_left;
