@@ -107,8 +107,30 @@ def connect(database=None, autocommit=True):
 
 
 def statements(sql_text):
+    """Split a SQL script on semicolons outside string literals, dropping -- comments."""
     no_comments = "\n".join(line for line in sql_text.splitlines() if not line.strip().startswith("--"))
-    return [s.strip() for s in no_comments.split(";") if s.strip()]
+    parts, current, quote, i = [], [], None, 0
+    while i < len(no_comments):
+        ch = no_comments[i]
+        if not quote and no_comments.startswith("-- ", i):
+            end = no_comments.find("\n", i)
+            i = len(no_comments) if end == -1 else end
+            continue
+        current.append(ch)
+        if quote:
+            if ch == "\\" and i + 1 < len(no_comments):
+                current.append(no_comments[i + 1])
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == ";":
+            parts.append("".join(current[:-1]))
+            current = []
+        i += 1
+    parts.append("".join(current))
+    return [s.strip() for s in parts if s.strip()]
 
 
 def build_schema_sql():
@@ -130,8 +152,14 @@ def fresh_db(with_fixtures=True):
     for stmt in statements(build_schema_sql()):
         cur.execute(stmt)
     with open(os.path.join(ROOT, "sql", "data.sql"), encoding="utf-8") as f:
-        for stmt in statements(re.sub(r"\bdata_menders\b", TEST_DB, f.read())):
-            cur.execute(stmt)
+        data = f.read()
+    # Only the accounts section: the checks below expect their own small fixtures
+    # for the other modules, not the shared sample data.
+    marker = data.find("-- Ufuk")
+    if marker != -1:
+        data = data[:data.rfind("-- =====", 0, marker)]
+    for stmt in statements(re.sub(r"\bdata_menders\b", TEST_DB, data)):
+        cur.execute(stmt)
     if with_fixtures:
         for stmt in statements(FIXTURES):
             cur.execute(stmt)
