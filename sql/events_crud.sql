@@ -1,6 +1,7 @@
 -- Events module: CRUD on events and ticket_types (FR-09 to FR-12), owner: Mustafa Kerem Erten.
 -- Run after schema.sql and data.sql:  mysql -u root -p data_menders < sql/events_crud.sql
--- %s parameters are user variables here; the demo event is deleted at the end.
+-- In the application the values below are bound as parameters; here they are user variables.
+-- The demo event is deleted at the end.
 
 USE data_menders;
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
