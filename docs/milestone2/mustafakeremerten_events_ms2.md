@@ -2,7 +2,7 @@
 
 Mustafa Kerem Erten, team Data Menders
 Requirements: FR-09, FR-10, FR-11, FR-12, NFR-05, NFR-06
-Tables: `events`, `ticket_types` (SQL in `sql/schema.sql`, data script in `scripts/generate_events_data.py`)
+Tables: `events`, `ticket_types` (SQL in `sql/schema.sql`, sample data in `sql/data.sql`)
 
 This document is my part of the team's Milestone 2 submission. It follows the order of the Milestone 2 instructions: data requirements, entities and relationships, relational mapping, attributes and keys, data population, CRUD operations, DBMS choice and complex queries. The tables of the other members are only mentioned where mine depend on them.
 
@@ -150,13 +150,13 @@ All of these rules are enforced by the DBMS and not only in Python (NFR-03).
 
 ## 6. Data population
 
-The sample data is generated, because no public dataset contains ticket types, quotas and sales periods. The script `scripts/generate_events_data.py` uses only the Python standard library and a fixed seed, so everyone gets the same data. It writes INSERT statements for `sql/data.sql`.
+The sample data is made up, because no public dataset contains ticket types, quotas and sales periods. `sql/data.sql` holds 30 events and 60 ticket types, as in the team's ID plan. A larger set (about 5,000 events and 100,000 tickets) is planned for the NFR-05 performance test.
 
-- About 5,000 events, the amount needed for the NFR-05 test. Titles are built from word lists for each category, and the duration depends on the category (a concert lasts a few hours, a festival a few days). Dates cover about 18 months so that past and upcoming events both exist. About 85% are published, 10% draft and 5% cancelled. Drafts are always in the future and a cancelled event is cancelled before it starts.
-- About 10,500 ticket types, around two per event, from the names Standard, Student, Early Bird and VIP. Student is about 65% of the Standard price and VIP 2.5 times. Some events are free. The sum of the quotas of an event stays within the venue capacity, and sales start 2 to 8 weeks before the event.
+- 30 events (IDs 1 to 30). Titles and descriptions are written by hand, and the duration depends on the category (a concert lasts a few hours, a festival a few days). Events 1 to 10 are in the past and 11 to 30 are upcoming, so both exist. 22 are published, 4 cancelled and 4 draft. Drafts are in the future and a cancelled event is cancelled before it starts.
+- 60 ticket types (IDs 1 to 60), 1 to 3 per event, from the names Standard, Student, Early Bird and VIP. Student is cheaper than Standard and VIP more expensive. The sum of the quotas of an event is at most 100, which fits every venue, and sales start 6 to 8 weeks before the event.
 - Order of loading: users, organizer_profiles, venues, event_categories, events, ticket_types, then Salih's orders and tickets. His script uses these events and ticket types, so no ticket is created above a quota or outside a sales period.
 
-I ran the generator and checked its output (counts, status mix, no draft in the past, sales periods inside the event dates, no duplicate names).
+I loaded this data on MySQL 8 and checked the counts, the status mix, that no draft is in the past and that sales periods end by the event start.
 
 ## 7. CRUD operations
 
@@ -203,7 +203,7 @@ WHERE e.status = 'published' AND e.start_time >= %s
   AND (%s IS NULL OR e.category_id = %s)
   AND (%s IS NULL OR v.city = %s)
   AND (%s IS NULL OR p.min_price <= %s)
-  AND (%s IS NULL OR MATCH(e.title, e.description) AGAINST (%s IN NATURAL LANGUAGE MODE))
+  AND (%s IS NULL OR MATCH(e.title, e.description) AGAINST (%s IN NATURAL LANGUAGE MODE))  -- the application adds each optional condition only when its filter is used
 ORDER BY e.start_time
 LIMIT 20 OFFSET %s;
 

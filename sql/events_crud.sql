@@ -55,7 +55,7 @@ LEFT JOIN orders o        ON o.order_id = t.order_id AND o.status = 'paid'
 WHERE e.organizer_id = @organizer
 GROUP BY e.event_id, e.title, e.start_time, e.status
 ORDER BY e.start_time DESC
-LIMIT 5 OFFSET 0;
+LIMIT 5;
 
 -- U  Edit the event (FR-09): only own events that are not cancelled
 UPDATE events
@@ -77,8 +77,8 @@ WHERE e.event_id = @eid AND e.organizer_id = @organizer AND e.status = 'draft'
   AND e.start_time > NOW()
   AND EXISTS (SELECT 1 FROM ticket_types tt WHERE tt.event_id = e.event_id);
 
--- R  Search published events: keyword, city, maximum price, 20 per page (Q-10, FR-12)
-SET @keyword = 'CRUD Demo', @city = NULL, @max_price = 300;
+-- R  Search published events: FULLTEXT keyword and maximum price, 20 per page (Q-10, FR-12)
+SET @keyword = 'CRUD Demo', @max_price = 300;
 SELECT e.event_id, e.title, e.start_time, v.name AS venue, v.city,
        c.name AS category, p.min_price
 FROM events e
@@ -87,11 +87,10 @@ JOIN event_categories c ON c.category_id = e.category_id
 LEFT JOIN (SELECT event_id, MIN(price) AS min_price
            FROM ticket_types GROUP BY event_id) p ON p.event_id = e.event_id
 WHERE e.status = 'published' AND e.start_time >= NOW()
-  AND (@city IS NULL OR v.city = @city)
-  AND (@max_price IS NULL OR p.min_price <= @max_price)
-  AND (@keyword IS NULL OR e.title LIKE CONCAT('%', @keyword, '%'))
-ORDER BY e.start_time
-LIMIT 20 OFFSET 0;
+  AND p.min_price <= @max_price
+  AND MATCH(e.title, e.description) AGAINST (@keyword IN NATURAL LANGUAGE MODE)
+ORDER BY e.start_time, e.event_id
+LIMIT 20;
 
 -- R  Event page: ticket types with remaining seats and sales state (Q-11, FR-12)
 SELECT tt.ticket_type_id, tt.name, tt.price, tt.quota,

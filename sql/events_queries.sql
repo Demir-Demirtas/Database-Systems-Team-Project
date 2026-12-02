@@ -10,15 +10,18 @@ SET @organizer  = 3;
 SET @event_id   = 11;
 SET @date_from  = '2026-12-01';
 SET @date_to    = '2027-07-01';
-SET @category   = NULL;
-SET @city       = NULL;
+SET @category   = 1;
+SET @city       = 'İstanbul';
 SET @max_price  = 300;
 SET @keyword    = 'rock';
+SET @last_start = '2026-12-12 20:00:00';   -- last row of the previous page
+SET @last_id    = 11;
 SET @min_events = 2;
 
 -- Q-10: event search with filters and paging (FR-12, NFR-05)
--- JOIN, derived table with MIN(price), FULLTEXT MATCH. Optional filters are "NULL = not used".
--- LIMIT and OFFSET are numbers here (MySQL does not accept variables in LIMIT).
+-- JOIN, derived table with MIN(price), FULLTEXT MATCH (uses ft_events_text, no LIKE '%...%').
+-- The application adds only the filters the user chose: every condition below is a plain AND,
+-- and MATCH is added only when a keyword was typed, so MySQL can use the indexes.
 SELECT e.event_id, e.title, e.start_time, v.name AS venue, v.city,
        c.name AS category, p.min_price
 FROM events e
@@ -28,13 +31,28 @@ LEFT JOIN (SELECT event_id, MIN(price) AS min_price
            FROM ticket_types GROUP BY event_id) p ON p.event_id = e.event_id
 WHERE e.status = 'published'
   AND e.start_time >= @date_from
-  AND (@date_to IS NULL OR e.start_time < @date_to)
-  AND (@category IS NULL OR e.category_id = @category)
-  AND (@city IS NULL OR v.city = @city)
-  AND (@max_price IS NULL OR p.min_price <= @max_price)
-  AND (@keyword IS NULL OR MATCH(e.title, e.description) AGAINST (@keyword IN NATURAL LANGUAGE MODE))
-ORDER BY e.start_time
-LIMIT 20 OFFSET 0;
+  AND e.start_time < @date_to
+  AND e.category_id = @category
+  AND v.city = @city
+  AND p.min_price <= @max_price
+  AND MATCH(e.title, e.description) AGAINST (@keyword IN NATURAL LANGUAGE MODE)
+ORDER BY e.start_time, e.event_id
+LIMIT 20;
+
+-- Q-10, next page: keyset paging. Instead of OFFSET (which reads and drops all earlier rows),
+-- continue after the last row of the previous page. The first page is Q-10 above.
+SELECT e.event_id, e.title, e.start_time, v.name AS venue, v.city,
+       c.name AS category, p.min_price
+FROM events e
+JOIN venues v           ON v.venue_id    = e.venue_id
+JOIN event_categories c ON c.category_id = e.category_id
+LEFT JOIN (SELECT event_id, MIN(price) AS min_price
+           FROM ticket_types GROUP BY event_id) p ON p.event_id = e.event_id
+WHERE e.status = 'published'
+  AND e.start_time >= @date_from
+  AND (e.start_time, e.event_id) > (@last_start, @last_id)
+ORDER BY e.start_time, e.event_id
+LIMIT 20;
 
 -- Q-11: ticket types of an event with remaining seats and sales state (FR-12)
 -- LEFT JOIN with the paid condition, COUNT, GROUP BY, CASE.
@@ -65,7 +83,7 @@ LEFT JOIN orders o        ON o.order_id = t.order_id AND o.status = 'paid'
 WHERE e.organizer_id = @organizer
 GROUP BY e.event_id, e.title, e.start_time, e.status
 ORDER BY e.start_time DESC
-LIMIT 20 OFFSET 0;
+LIMIT 20;
 
 -- Q-13: organizer's published events in the next 7 days without a paid ticket (FR-20)
 -- Nested NOT EXISTS subquery.
