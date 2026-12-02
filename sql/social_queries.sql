@@ -1,9 +1,20 @@
--- Milestone 2 planning examples, MySQL 8.4 / mysql-connector-python.
--- Bind every %s through the driver, not string interpolation.
--- Read queries only; this file is not a standalone mysql CLI seed script.
+-- Social module — complex queries planned in Milestone 2 (owner: Bünyamin Tokdemir)
+-- Q-S1 … Q-S6 from docs/milestone2/bunyamin_tokdemir_follows_favorites.md,
+-- Q-20 to Q-25 in the team report.
+-- In the application every @variable below is a %s parameter bound by the driver;
+-- here they are user variables so the file runs in the MySQL client:
+--   mysql -u root -p data_menders < sql/social_queries.sql
+-- Only SELECTs, nothing is changed.
 
--- Q-S1: upcoming feed from followed organizers (FR-17, FR-19).
--- Parameters: authenticated user ID, page size, offset.
+USE data_menders;
+SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+SET @uid    = 2;   -- attendee who follows organizers 3, 4 and 9 and has saved events
+SET @org_id = 3;   -- approved organizer with followers and events
+
+-- Q-S1 (Q-20): upcoming events of followed organizers, the feed (FR-17, FR-19)
+-- 6-table JOIN, approval / activity / publication / date filters, ORDER BY, LIMIT/OFFSET.
+-- LIMIT and OFFSET are numbers here (MySQL does not accept variables in LIMIT).
 SELECT e.event_id, e.title, e.start_time, v.name AS venue, v.city,
        c.name AS category, op.organization_name
 FROM follows f
@@ -12,14 +23,14 @@ JOIN users owner ON owner.user_id = op.user_id
 JOIN events e ON e.organizer_id = f.organizer_id
 JOIN venues v ON v.venue_id = e.venue_id
 JOIN event_categories c ON c.category_id = e.category_id
-WHERE f.user_id = %s AND op.status = 'approved' AND owner.is_active = TRUE
+WHERE f.user_id = @uid AND op.status = 'approved' AND owner.is_active = TRUE
   AND e.status = 'published' AND e.start_time > NOW()
 ORDER BY e.start_time, e.event_id
-LIMIT %s OFFSET %s;
+LIMIT 20 OFFSET 0;
 
--- Q-S2: user's saved events, including cancelled/past events (FR-18).
+-- Q-S2 (Q-21): saved events with status (FR-18)
+-- JOIN with ownership filter; newest-first saved list including past and cancelled events.
 -- Drafts and events of unavailable organizers remain stored but are hidden.
--- Parameters: authenticated user ID, page size, offset.
 SELECT e.event_id, e.title, e.start_time, e.status, f.created_at AS saved_at,
        v.name AS venue, v.city, op.organization_name
 FROM favorites f
@@ -27,13 +38,14 @@ JOIN events e ON e.event_id = f.event_id
 JOIN organizer_profiles op ON op.user_id = e.organizer_id
 JOIN users owner ON owner.user_id = op.user_id
 JOIN venues v ON v.venue_id = e.venue_id
-WHERE f.user_id = %s AND e.status IN ('published', 'cancelled')
+WHERE f.user_id = @uid AND e.status IN ('published', 'cancelled')
   AND op.status = 'approved' AND owner.is_active = TRUE
 ORDER BY f.created_at DESC, e.event_id DESC
-LIMIT %s OFFSET %s;
+LIMIT 20 OFFSET 0;
 
--- Q-S3: category recommendations from favorites (proposed FR-19 refinement).
--- Parameters: authenticated user ID three times, page size, offset.
+-- Q-S3 (Q-22): recommendations from favorite categories (FR-19)
+-- EXISTS and two NOT EXISTS subqueries; upcoming events in saved categories,
+-- excluding saved events and followed organizers.
 -- One row per event: EXISTS avoids multiplying rows by matching favorites.
 SELECT e.event_id, e.title, e.start_time, c.name AS category
 FROM events e
@@ -45,19 +57,20 @@ WHERE e.status = 'published' AND e.start_time > NOW()
   AND EXISTS (
       SELECT 1 FROM favorites f
       JOIN events saved ON saved.event_id = f.event_id
-      WHERE f.user_id = %s AND saved.category_id = e.category_id
+      WHERE f.user_id = @uid AND saved.category_id = e.category_id
   )
   AND NOT EXISTS (
-      SELECT 1 FROM favorites f WHERE f.user_id = %s AND f.event_id = e.event_id
+      SELECT 1 FROM favorites f WHERE f.user_id = @uid AND f.event_id = e.event_id
   )
   AND NOT EXISTS (
-      SELECT 1 FROM follows f WHERE f.user_id = %s AND f.organizer_id = e.organizer_id
+      SELECT 1 FROM follows f WHERE f.user_id = @uid AND f.organizer_id = e.organizer_id
   )
 ORDER BY e.start_time, e.event_id
-LIMIT %s OFFSET %s;
+LIMIT 20 OFFSET 0;
 
--- Q-S4: organizer sales by event and ticket type, including zero sales (FR-20).
--- Parameter: authenticated organizer ID. Role/active-account checks precede SQL.
+-- Q-S4 (Q-23): organizer sales and check-ins per ticket type (FR-20)
+-- LEFT JOIN, conditional SUM, COUNT, COALESCE, NULLIF, GROUP BY; keeps zero-sales rows.
+-- Role/active-account checks precede SQL in the application.
 -- Do not join follows/favorites here: doing so would multiply ticket rows.
 SELECT e.event_id, e.title, e.status, tt.ticket_type_id, tt.name AS ticket_type,
        tt.quota, COUNT(o.order_id) AS tickets_sold,
@@ -74,28 +87,28 @@ FROM events e
 LEFT JOIN ticket_types tt ON tt.event_id = e.event_id
 LEFT JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
 LEFT JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
-WHERE e.organizer_id = %s
+WHERE e.organizer_id = @org_id
 GROUP BY e.event_id, e.title, e.status, tt.ticket_type_id, tt.name, tt.quota
 ORDER BY e.event_id, tt.ticket_type_id;
 
--- Q-S5: interest by event without multiplying followers by favorites (FR-20).
--- Parameters: authenticated organizer ID twice.
+-- Q-S5 (Q-24): event favorites and organizer followers (FR-20)
+-- Two separate COUNT subqueries so followers and favorites do not multiply each other.
 SELECT e.event_id, e.title, e.status,
        (SELECT COUNT(*) FROM favorites fav
         JOIN users u ON u.user_id = fav.user_id AND u.is_active = TRUE
         WHERE fav.event_id = e.event_id) AS active_user_favorites,
        (SELECT COUNT(*) FROM follows f
         JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE
-        WHERE f.organizer_id = %s) AS active_user_followers
+        WHERE f.organizer_id = @org_id) AS active_user_followers
 FROM events e
-WHERE e.organizer_id = %s
+WHERE e.organizer_id = @org_id
 ORDER BY e.event_id;
 
--- Q-S6: upcoming events with no retained sales (FR-20).
--- Parameters: authenticated organizer ID, page size, offset.
+-- Q-S6 (Q-25): upcoming events with no paid sales (FR-20)
+-- NOT EXISTS over paid orders, ORDER BY, LIMIT/OFFSET.
 SELECT e.event_id, e.title, e.start_time
 FROM events e
-WHERE e.organizer_id = %s AND e.status = 'published' AND e.start_time > NOW()
+WHERE e.organizer_id = @org_id AND e.status = 'published' AND e.start_time > NOW()
   AND NOT EXISTS (
       SELECT 1 FROM ticket_types tt
       JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
@@ -103,4 +116,4 @@ WHERE e.organizer_id = %s AND e.status = 'published' AND e.start_time > NOW()
       WHERE tt.event_id = e.event_id
   )
 ORDER BY e.start_time, e.event_id
-LIMIT %s OFFSET %s;
+LIMIT 20 OFFSET 0;
