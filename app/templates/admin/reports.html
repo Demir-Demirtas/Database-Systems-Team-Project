@@ -1,0 +1,25 @@
+{% extends "admin/layout.html" %}
+{% block admin_title %}Reports{% endblock %}
+{% block admin_content %}
+<header class="adm-hero"><div class="adm-eyebrow">ANALYTICS / FR-08</div><h1>Platform reports</h1><p>Measure retained ticket sales, organizer activity and venue utilization.</p></header>
+<form class="adm-panel adm-report-filter" method="get" action="{{ url_for('admin.reports') }}">
+  <div><label for="date_from">From (inclusive)</label><input class="form-control" type="date" id="date_from" name="date_from" value="{{ date_from }}" required></div>
+  <div><label for="date_to">Until (exclusive)</label><input class="form-control" type="date" id="date_to" name="date_to" value="{{ date_to }}" required></div>
+  <button class="adm-btn" type="submit">Apply dates</button><a class="adm-btn adm-btn-light" href="{{ url_for('admin.reports') }}">Reset</a>
+</form>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% else %}
+<div class="adm-stats adm-stats-three">
+{% for label,value,hint in [('Paid orders','{:,}'.format(total_orders),'Distinct orders with tickets'),('Tickets sold','{:,}'.format(total_tickets),'Paid orders only'),('Ticket revenue','{:,.2f}'.format(total_revenue),'Current ticket-type prices')] %}
+<article class="adm-stat"><span>{{ label }}</span><strong>{{ value }}</strong><small>{{ hint }}</small></article>{% endfor %}
+</div>
+<section class="adm-panel adm-pad adm-report-panel"><div class="adm-eyebrow">Q-09 / PLATFORM PERFORMANCE</div><h2>Monthly sales</h2><p>Orders are grouped by purchase date; cancelled orders are excluded.</p>
+{% if monthly %}<div class="adm-chart" aria-label="Monthly revenue bar chart">{% for r in monthly %}<div class="adm-bar-row"><span>{{ '%04d-%02d'|format(r.sale_year,r.sale_month) }}</span><div class="adm-bar-track"><div class="adm-bar-fill" style="width:{{ (100*r.total_revenue/max_revenue)|round(2) if max_revenue else 0 }}%"></div></div><strong>{{ '{:,.2f}'.format(r.total_revenue) }}</strong></div>{% endfor %}</div>{% endif %}
+<div class="table-responsive"><table class="adm-table"><thead><tr><th>Month</th><th>Paid orders</th><th>Tickets</th><th>Revenue</th></tr></thead><tbody>{% for r in monthly %}<tr><td>{{ '%04d-%02d'|format(r.sale_year,r.sale_month) }}</td><td>{{ r.paid_orders }}</td><td>{{ r.tickets_sold }}</td><td class="adm-num">{{ '{:,.2f}'.format(r.total_revenue) }}</td></tr>{% else %}<tr><td colspan="4" class="adm-empty">No paid sales in this date range.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="adm-panel adm-pad adm-report-panel"><div class="adm-eyebrow">Q-06 / CATEGORY PERFORMANCE</div><h2>Sales by category</h2><p>Monthly ticket sales and revenue grouped by event category.</p><div class="table-responsive"><table class="adm-table"><thead><tr><th>Month</th><th>Category</th><th>Tickets</th><th>Revenue</th></tr></thead><tbody>{% for r in categories %}<tr><td>{{ '%04d-%02d'|format(r.sale_year,r.sale_month) }}</td><td><strong>{{ r.category_name }}</strong></td><td>{{ r.tickets_sold }}</td><td class="adm-num">{{ '{:,.2f}'.format(r.total_revenue) }}</td></tr>{% else %}<tr><td colspan="4" class="adm-empty">No category sales in this date range.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="adm-management-grid adm-report-grid">
+<section class="adm-panel adm-pad"><div class="adm-eyebrow">Q-07 / ORGANIZERS</div><h2>Most active organizers</h2><p>Top 10 by published events in the selected event-start range.</p><div class="table-responsive"><table class="adm-table"><thead><tr><th>Organizer</th><th>Events</th></tr></thead><tbody>{% for r in organizers %}<tr><td><strong>{{ r.organization_name }}</strong></td><td>{{ r.published_events }}</td></tr>{% else %}<tr><td colspan="2" class="adm-empty">No published events.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="adm-panel adm-pad"><div class="adm-eyebrow">Q-08 / VENUE OCCUPANCY</div><h2>Average occupancy</h2><p>Paid tickets per published event, including zero sales. Not actual attendance.</p><div class="table-responsive"><table class="adm-table"><thead><tr><th>Venue</th><th>Events</th><th>Avg. %</th></tr></thead><tbody>{% for r in occupancy %}<tr><td><strong>{{ r.venue_name }}</strong></td><td>{{ r.event_count }}</td><td class="adm-num">{{ '{:,.2f}'.format(r.avg_occupancy_pct) }}%</td></tr>{% else %}<tr><td colspan="3" class="adm-empty">No published events.</td></tr>{% endfor %}</tbody></table></div></section>
+</div>
+<div class="adm-note mt-3"><strong>Reporting definitions</strong><p>Q-06 and Q-09 use order creation dates; Q-07 and Q-08 use event start dates. Revenue uses current ticket-type prices. Occupancy currently uses current venue capacity, not historical event-date capacity. Draft and cancelled events are excluded from Q-08.</p></div>
+{% endif %}
+{% endblock %}

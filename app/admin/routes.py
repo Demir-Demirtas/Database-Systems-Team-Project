@@ -386,3 +386,40 @@ def venue_detail(venue_id):
                       WHERE e.venue_id = %s AND e.status = 'published' AND e.start_time >= NOW()
                       ORDER BY e.start_time, e.event_id""", (venue_id,))
     return render_template("admin/venue_detail.html", venue=venue, upcoming=upcoming)
+
+
+# FR-08: reporting dashboard. No mutations; use the shared parameterized SQL helper.
+@bp.route("/reports")
+@role_required("admin")
+def reports():
+    from datetime import date
+    from .report_queries import Q06, Q07, Q08, Q09
+
+    date_from = request.args.get("date_from", "2026-09-01")
+    date_to = request.args.get("date_to", "2027-07-01")
+    context = {"date_from": date_from, "date_to": date_to, "error": None,
+               "categories": [], "organizers": [], "occupancy": [], "monthly": [],
+               "total_orders": 0, "total_tickets": 0, "total_revenue": 0,
+               "max_revenue": 0}
+    try:
+        start, end = date.fromisoformat(date_from), date.fromisoformat(date_to)
+        if (start.isoformat() != date_from or end.isoformat() != date_to
+                or start.year < 1000 or end.year < 1000 or start >= end):
+            raise ValueError
+    except ValueError:
+        context["error"] = "Enter valid dates with the end date after the start date."
+        return render_template("admin/reports.html", **context), 400
+    params = (start, end)
+    try:
+        results = {"categories": query(Q06, params), "organizers": query(Q07, params),
+                   "occupancy": query(Q08, params), "monthly": query(Q09, params)}
+    except Error:
+        context["error"] = "Reports are temporarily unavailable. Please try again."
+        return render_template("admin/reports.html", **context), 503
+    context.update(results)
+    monthly = results["monthly"]
+    context.update(total_orders=sum(r["paid_orders"] for r in monthly),
+                   total_tickets=sum(r["tickets_sold"] for r in monthly),
+                   total_revenue=sum(r["total_revenue"] for r in monthly),
+                   max_revenue=max((r["total_revenue"] for r in monthly), default=0))
+    return render_template("admin/reports.html", **context)

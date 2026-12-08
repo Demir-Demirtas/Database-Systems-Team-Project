@@ -8,5 +8,6 @@
   {% endfor %}
 </div>
 <div class="adm-management-grid"><section class="adm-panel adm-pad"><div class="adm-eyebrow">MANAGEMENT</div><h2>Manage event categories</h2><p>Create reusable classifications, update descriptions and control availability for new events.</p><a class="adm-btn" href="{{ url_for('admin.categories') }}">Open categories <span aria-hidden="true">→</span></a></section>
-<section class="adm-panel adm-pad"><div class="adm-eyebrow">MANAGEMENT</div><h2>Manage venues</h2><p>Maintain event locations, capacity and availability.</p><a class="adm-btn" href="{{ url_for('admin.venues') }}">Open venues <span aria-hidden="true">→</span></a></section></div>
+<section class="adm-panel adm-pad"><div class="adm-eyebrow">MANAGEMENT</div><h2>Manage venues</h2><p>Maintain event locations, capacity and availability.</p><a class="adm-btn" href="{{ url_for('admin.venues') }}">Open venues <span aria-hidden="true">→</span></a></section>
+<section class="adm-panel adm-pad"><div class="adm-eyebrow">ANALYTICS</div><h2>Platform reporting</h2><p>Explore sales, organizer activity and venue occupancy over a selected period.</p><a class="adm-btn" href="{{ url_for('admin.reports') }}">Open reports <span aria-hidden="true">→</span></a></section></div>
 {% endblock %}

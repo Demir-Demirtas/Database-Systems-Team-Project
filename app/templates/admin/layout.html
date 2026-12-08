@@ -14,7 +14,7 @@
       <a class="{{ 'selected' if request.endpoint.startswith('admin.venue') else '' }}" href="{{ url_for('admin.venues') }}">{{ 'Venues' if session.role == 'admin' else 'My venues' }}</a>
       {% if session.role == 'admin' %}
       <span class="adm-pending">Users <small>Planned</small></span>
-      <span class="adm-pending">Reports <small>Planned</small></span>
+      <a class="{{ 'selected' if request.endpoint == 'admin.reports' else '' }}" href="{{ url_for('admin.reports') }}">Reports</a>
       {% endif %}
     </nav>
     <div class="adm-sidebar-foot"><span class="adm-dot"></span> {{ session.role|capitalize }} workspace</div>
