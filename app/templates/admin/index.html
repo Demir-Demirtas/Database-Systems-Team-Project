@@ -1,6 +1,28 @@
-{% extends "base.html" %}
-{% block title %}Administration{% endblock %}
-{% block content %}
-<h1 class="h3 mb-3">Administration</h1>
-<p class="text-body-secondary">This module is under construction (Ufuk Talha Can Güngör).</p>
+{% extends "admin/layout.html" %}
+{% block admin_title %}Administration overview{% endblock %}
+{% block admin_content %}
+<header class="adm-hero adm-overview-hero">
+  <div><div class="adm-eyebrow">PLATFORM CONTROL CENTER</div><h1>Overview</h1><p>Manage the foundations of your local event platform.</p></div>
+  <a class="adm-btn adm-btn-light" href="{{ url_for('admin.reports') }}">View reports <span aria-hidden="true">↗</span></a>
+</header>
+<div class="adm-stats">
+  {% for label, value, hint in [('Venues', stats.venues, 'Registered locations'), ('Categories', stats.categories, 'Event classifications'), ('Published events', stats.events, 'All publication dates'), ('Active users', stats.users, 'Enabled accounts')] %}
+  <article class="adm-stat"><span>{{ label }}</span><strong>{{ '{:,}'.format(value) }}</strong><small>{{ hint }}</small></article>
+  {% endfor %}
+</div>
+<div class="adm-section-heading"><h2>Workspace</h2><p>Choose a management area to get started.</p></div>
+<div class="adm-management-grid adm-workspace-grid">
+  {% for code, area, heading, description, endpoint, action in [
+    ('FR-05','CLASSIFICATIONS','Event categories','Create reusable classifications, update descriptions and control availability for new events.','admin.categories','Manage categories'),
+    ('FR-06','LOCATIONS','Venues','Maintain event locations, seating capacity and availability.','admin.venues','Manage venues'),
+    ('FR-07','ACCESS','User management','Review registered accounts and manage account availability.','admin.users','Manage users'),
+    ('FR-08','ANALYTICS','Platform reporting','Explore ticket sales, organizer activity and venue occupancy over a selected period.','admin.reports','Explore reports') ] %}
+    <section class="adm-panel adm-pad adm-workspace-card">
+      <div class="adm-workspace-meta"><div class="adm-eyebrow">{{ area }}</div><span class="adm-module-code">{{ code }}</span></div>
+      <h2>{{ heading }}</h2><p>{{ description }}</p>
+      <a class="adm-btn adm-btn-light" href="{{ url_for(endpoint) }}">{{ action }} <span aria-hidden="true">→</span></a>
+    </section>
+  {% endfor %}
+</div>
+<section class="adm-panel adm-pad adm-audit-link"><div><div class="adm-eyebrow">DATABASE INTEGRITY / Q-05</div><h2>Account consistency</h2><p>Review organizer roles, profiles and application history with a read-only integrity audit.</p></div><a class="adm-btn" href="{{ url_for('admin.user_audit') }}">Run consistency audit <span aria-hidden="true">→</span></a></section>
 {% endblock %}

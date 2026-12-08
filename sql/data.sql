@@ -89,17 +89,30 @@ INSERT INTO organizer_profiles
 
 -- 10 venues with fixed IDs for the events module.
 INSERT INTO venues
- (venue_id, name, address, city, capacity, created_by, is_active) VALUES
- (1, 'Mavi Sahne', 'Kadıköy, Moda Caddesi No: 12', 'İstanbul', 800, 3, TRUE),
- (2, 'Kuzey Konser Salonu', 'Beşiktaş, Barbaros Bulvarı No: 45', 'İstanbul', 1500, 4, TRUE),
- (3, 'Ada Kültür Merkezi', 'Üsküdar, Sahil Caddesi No: 18', 'İstanbul', 650, 10, TRUE),
- (4, 'Anadolu Kongre Merkezi', 'Çankaya, Kültür Sokak No: 8', 'Ankara', 1200, 3, TRUE),
- (5, 'Rota Atölye Merkezi', 'Beyoğlu, Galata Sokak No: 21', 'İstanbul', 250, 9, TRUE),
- (6, 'Yeşil Açık Hava Sahnesi', 'Konak, Park Caddesi No: 32', 'İzmir', 2500, 4, TRUE),
- (7, 'Pera Etkinlik Salonu', 'Beyoğlu, Meşrutiyet Caddesi No: 16', 'İstanbul', 500, 9, TRUE),
- (8, 'Trakya Kültür Salonu', 'Süleymanpaşa, Cumhuriyet Caddesi No: 24', 'Tekirdağ', 700, 10, TRUE),
- (9, 'Akdeniz Sanat Merkezi', 'Muratpaşa, Sanat Sokak No: 10', 'Antalya', 900, 3, TRUE),
- (10, 'Ufuk Performans Merkezi', 'Nilüfer, Kültür Caddesi No: 36', 'Bursa', 1000, 4, TRUE);
+ (venue_id, name, address, city, created_by, is_active) VALUES
+ (1, 'Mavi Sahne', 'Kadıköy, Moda Caddesi No: 12', 'İstanbul', 3, TRUE),
+ (2, 'Kuzey Konser Salonu', 'Beşiktaş, Barbaros Bulvarı No: 45', 'İstanbul', 4, TRUE),
+ (3, 'Ada Kültür Merkezi', 'Üsküdar, Sahil Caddesi No: 18', 'İstanbul', 10, TRUE),
+ (4, 'Anadolu Kongre Merkezi', 'Çankaya, Kültür Sokak No: 8', 'Ankara', 3, TRUE),
+ (5, 'Rota Atölye Merkezi', 'Beyoğlu, Galata Sokak No: 21', 'İstanbul', 9, TRUE),
+ (6, 'Yeşil Açık Hava Sahnesi', 'Konak, Park Caddesi No: 32', 'İzmir', 4, TRUE),
+ (7, 'Pera Etkinlik Salonu', 'Beyoğlu, Meşrutiyet Caddesi No: 16', 'İstanbul', 9, TRUE),
+ (8, 'Trakya Kültür Salonu', 'Süleymanpaşa, Cumhuriyet Caddesi No: 24', 'Tekirdağ', 10, TRUE),
+ (9, 'Akdeniz Sanat Merkezi', 'Muratpaşa, Sanat Sokak No: 10', 'Antalya', 3, TRUE),
+ (10, 'Ufuk Performans Merkezi', 'Nilüfer, Kültür Caddesi No: 36', 'Bursa', 4, TRUE);
+
+-- Initial capacity for every venue, preceding the earliest seed event.
+INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES
+ (1, '2026-01-01 00:00:00', 800),
+ (2, '2026-01-01 00:00:00', 1500),
+ (3, '2026-01-01 00:00:00', 650),
+ (4, '2026-01-01 00:00:00', 1200),
+ (5, '2026-01-01 00:00:00', 250),
+ (6, '2026-01-01 00:00:00', 2500),
+ (7, '2026-01-01 00:00:00', 500),
+ (8, '2026-01-01 00:00:00', 700),
+ (9, '2026-01-01 00:00:00', 900),
+ (10, '2026-01-01 00:00:00', 1000);
 
 -- 8 active event categories with fixed IDs.
 INSERT INTO event_categories

@@ -1,0 +1,13 @@
+{% extends "admin/layout.html" %}
+{% block admin_title %}{{ 'Edit venue' if venue_id else 'New venue' }}{% endblock %}
+{% block admin_content %}
+<header class="adm-heading"><div><div class="adm-eyebrow">MANAGEMENT / VENUES</div><h1>{{ 'Edit venue' if venue_id else 'New venue' }}</h1><p>{{ 'Update location details.' if venue_id else 'Register a physical location for events.' }}</p></div><a class="adm-btn adm-btn-light" href="{{ url_for('admin.venues') }}">Back to venues</a></header>
+<section class="adm-panel adm-pad adm-form"><h2>Venue details</h2><p>All fields are required. Availability and future capacity periods are managed separately.</p>
+{% if errors.general %}<div class="alert alert-danger" role="alert">{{ errors.general }}</div>{% endif %}
+<form method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}">
+{% for key,label,maxlen,placeholder in [('name','Venue name',150,'e.g. Riverside Hall'),('address','Street address',255,'Street, building number, district'),('city','City',100,'e.g. İstanbul')] %}
+<label for="{{ key }}" class="{{ 'mt-4' if not loop.first else '' }}">{{ label }} <span class="text-danger">*</span></label><input id="{{ key }}" name="{{ key }}" value="{{ form[key] }}" maxlength="{{ maxlen }}" required class="form-control {{ 'is-invalid' if errors[key] else '' }}" placeholder="{{ placeholder }}">{% if errors[key] %}<div class="invalid-feedback">{{ errors[key] }}</div>{% endif %}{% endfor %}
+{% if not venue_id %}<label for="capacity" class="mt-4">Seating capacity <span class="text-danger">*</span></label><input id="capacity" type="number" name="capacity" min="1" max="2147483647" step="1" value="{{ form.capacity }}" required class="form-control {{ 'is-invalid' if errors.capacity else '' }}" placeholder="e.g. 800">{% if errors.capacity %}<div class="invalid-feedback">{{ errors.capacity }}</div>{% endif %}
+<div class="adm-note mt-3"><strong>Initial capacity</strong><p>Effective immediately on creation. Schedule later capacity changes in Capacity history.</p></div>{% else %}<div class="adm-note mt-3"><strong>Capacity history</strong><p>Capacity is managed separately so that historical events retain their original capacity.</p><a class="adm-btn adm-btn-light" href="{{ url_for('admin.venue_capacities', venue_id=venue_id) }}">Manage capacity periods</a></div>{% endif %}
+<div class="adm-form-actions"><a class="adm-btn adm-btn-light" href="{{ url_for('admin.venues') }}">Cancel</a><button type="submit" class="adm-btn">{{ 'Save changes' if venue_id else 'Create venue' }}</button></div></form></section>
+{% endblock %}
