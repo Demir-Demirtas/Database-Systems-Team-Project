@@ -12,3 +12,10 @@
 /* Reporting: shared admin visual language, no external chart dependency. */
 .adm-report-filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto auto;gap:12px;align-items:end;padding:16px;margin-bottom:20px}.adm-report-panel{margin-bottom:16px}.adm-report-grid{align-items:start}.adm-report-grid .adm-table td:first-child{min-width:100px}.adm-chart{padding:12px 0 22px;display:grid;gap:12px}.adm-bar-row{display:grid;grid-template-columns:65px minmax(0,1fr) minmax(80px,auto);gap:10px;align-items:center;font-size:12px;font-variant-numeric:tabular-nums}.adm-bar-row>strong{text-align:right}.adm-bar-track{background:#e9f0f3;height:12px;border-radius:5px;overflow:hidden}.adm-bar-fill{height:100%;background:linear-gradient(90deg,#176b65,#70bcae);border-radius:5px}.adm-report-panel .adm-table td:first-child{min-width:90px}.adm-report-grid .adm-panel{min-width:0}
 @media(max-width:850px){.adm-report-grid{grid-template-columns:1fr}.adm-report-filter{grid-template-columns:1fr 1fr}}
+
+/* User directory: fit all five filter controls on one row when space allows. */
+.adm-user-filter{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.adm-user-filter>div:first-child{flex:1 1 180px;min-width:0}
+.adm-user-filter>div:not(:first-child){flex:0 1 118px;min-width:108px}
+.adm-user-filter>.adm-btn{flex:0 0 auto;min-height:37px}
+@media(max-width:700px){.adm-user-filter>div:first-child{flex-basis:100%}.adm-user-filter>div:not(:first-child){flex:1 1 110px}}
