@@ -54,7 +54,7 @@ RELS = [
     ("Venue", "Event", "hosts (1:N)", ONE, ZERO_MANY),
     ("Event Category", "Event", "classifies (1:N)", ONE, ZERO_MANY),
     ("User", "Favorite", "saves (1:N)", ONE, ZERO_MANY),
-    ("Event", "Favorite", "is saved in (1:N)", ONE, ZERO_MANY),
+    ("Favorite", "Event", "is saved in (1:N)", ZERO_MANY, ONE),   # drawn right-to-left so Favorite sits left of Event
     ("Event", "Ticket Type", "offers (1:N)", ONE, ZERO_MANY),
     ("User", "Order", "places (1:N)", ONE, ZERO_MANY),
     ("Order", "Ticket", "contains (1:N)", ONE, MANY),
@@ -110,8 +110,9 @@ def build():
         out.append(f'  {node_id(name)} [label={html_table(name, attrs)}];')
     # layout hints: three tiers
     out.append('  { rank=same; Organizer_Application; Organizer_Profile; Follow; Venue; Event_Category; }')
-    out.append('  Organizer_Application -> Organizer_Profile -> Follow -> Venue -> Event_Category [style=invis, dir=none, weight=10];')
-    out.append('  { rank=same; Event; Order; }')
+    out.append('  Organizer_Profile -> Follow -> Organizer_Application -> Venue -> Event_Category [style=invis, dir=none, weight=10];')
+    out.append('  { rank=same; Favorite; Event; Order; }')
+    out.append('  Favorite -> Event -> Order [style=invis, dir=none, weight=10];')
     out.append('  { rank=same; Ticket_Type; Ticket; }')
     for a, b, label, end_a, end_b in RELS:
         lab = label.replace("\n", "\\n")
@@ -125,4 +126,4 @@ if __name__ == "__main__":
     dot = build()
     with open("er.dot", "w") as f:
         f.write(dot)
-    subprocess.run(["dot", "-Tpng", "er.dot", "-o", sys.argv[1] if len(sys.argv) > 1 else "er_v3.png"], check=True)
+    subprocess.run(["dot", "-Tpng", "er.dot", "-o", sys.argv[1] if len(sys.argv) > 1 else "er_diagram.png"], check=True)
