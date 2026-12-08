@@ -1,0 +1,12 @@
+{% extends "admin/layout.html" %}
+{% block admin_title %}Account consistency audit{% endblock %}
+{% block admin_content %}
+<header class="adm-heading"><div><div class="adm-eyebrow">INTEGRITY / Q-05</div><h1>Account consistency</h1><p>Audit organizer roles, profiles and application history.</p></div><a class="adm-btn adm-btn-light" href="{{ url_for('admin.users') }}">Back to users</a></header>
+{% if error %}<div class="alert alert-danger" role="alert">The audit could not run. Check the database connection and schema, then retry.</div>
+{% else %}
+<section class="adm-panel adm-pad mb-3"><div class="adm-eyebrow">AUDIT RESULT</div><h2>{{ 'No inconsistencies detected' if not issues else 'Inconsistencies detected' }}</h2><p>{{ issues|length }} issue(s) returned by Q-05. A consistent database should return zero rows.</p><span class="adm-status {{ 'adm-active' if not issues else 'adm-inactive' }}">{{ 'Passed' if not issues else 'Review required' }}</span></section>
+<section class="adm-panel adm-pad mb-3"><h2>Checks performed</h2><p>Organizers must have an approved profile; approved profiles must belong to organizers; every profile must have an approved application in its history.</p></section>
+{% if issues %}<section class="adm-panel"><div class="table-responsive"><table class="adm-table"><thead><tr><th>User ID</th><th>Role</th><th>Profile status</th><th>Problem</th></tr></thead><tbody>{% for row in issues %}<tr><td>#{{ row.user_id }}</td><td>{{ row.role }}</td><td>{{ row.profile_status or 'Missing' }}</td><td>{{ row.problem }}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+{% endif %}
+<div class="adm-note mt-3"><strong>Read-only integrity check</strong><p>This audit does not modify user roles, profiles or applications. Review any reported inconsistency with the accounts module owner.</p></div>
+{% endblock %}

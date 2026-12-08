@@ -1,6 +1,6 @@
 -- Sample data for data_menders (run after schema.sql)
 -- Run:  mysql -u root -p data_menders < sql/data.sql
--- Insert parent tables before child tables (users → organizer_profiles → venues …).
+-- Insert parent tables before child tables (users → organizer_applications → organizer_profiles → venues …).
 -- Accounts with real passwords are created with scripts/create_user.py, because
 -- passwords must be stored hashed (NFR-01).
 
@@ -8,7 +8,7 @@ USE data_menders;
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;  -- Turkish characters load correctly whatever the client's default charset is
 
 -- =====================================================================
--- Demir Demirtaş — users, organizer_profiles
+-- Demir Demirtaş — users, organizer_applications, organizer_profiles
 -- =====================================================================
 -- Extra users can be created with scripts/create_user.py (hashed passwords).
 -- Demo password for every account below except #8: DemoPass123!  (fictional data only)
@@ -17,7 +17,7 @@ SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;  -- Turkish characters load correc
 --   1 admin
 --   3, 4, 9, 10 approved organizers: use only these as events.organizer_id and follows.organizer_id
 --   2, 11–40 active attendees: use these for orders, tickets, follows and favorites
---   5 attendee with a pending organizer application · 6 attendee with a rejected application
+--   5 attendee with a pending organizer application · 6 attendee rejected once, re-applied (pending)
 --   7 deactivated · 8 deleted (anonymized): special cases, do not use them in other sections
 INSERT INTO users (user_id, email, password_hash, full_name, role, is_active, created_at, deleted_at) VALUES
  (1, 'admin@example.com', 'scrypt:32768:8:1$WybkAMk5U179SXBm$f72d2059b22c4344ecceb50654f9bc69e149cc98f05aa8efa2bfd0b99e849fcf87ee1aaaadc9dc1104e3c607c971e34c8381d4ce155d688738ab444d0d6612c9', 'Selin Arslan', 'admin', TRUE, '2026-09-01 10:00:00', NULL),
@@ -35,7 +35,7 @@ INSERT INTO users (user_id, email, password_hash, full_name, role, is_active, cr
  (13, 'emre.dogan@example.com', 'scrypt:32768:8:1$Sas5xBFOSguhqa6M$ba7d09ccb04c1f6a67b10b40245fac9a7b19ade1c2379a5c360d8810bc6df1cd4daf68081d19db53bd72ce24823b56850726d86896d287a9c576c2f609488a36', 'Emre Doğan', 'attendee', TRUE, '2026-09-30 21:48:00', NULL),
  (14, 'buse.kilic@example.com', 'scrypt:32768:8:1$dQCfcIe7uIp4zZIu$f333058833526eb4ca6ea313f23fd715b99995b82d4eca9ee83e8e5dd3fe493755b5104e451468b436e571c02dc0d4d7f4d37f0db730ff5a7818123b54372baf', 'Buse Kılıç', 'attendee', TRUE, '2026-10-03 02:37:00', NULL),
  (15, 'kaan.erdem@example.com', 'scrypt:32768:8:1$2Qq1LOCD7mNwdoFF$b14c0c7ce41193beb1083c904d516174d4237da145d1f14d0c69472c0eb659c5a69788db0e571786249d97a4882725c7b65ac45523fbce941ae0dab0e5816380', 'Kaan Erdem', 'attendee', TRUE, '2026-10-04 23:58:00', NULL),
- (16, 'i̇rem.polat@example.com', 'scrypt:32768:8:1$Cjv7Zms4l2yXOLQQ$4d3807815dcbcd07b7a30f59f31ad4980c757de6d0d8fd1089fc6dee96ffe34200a86a2e8045f89f2188a8ef1dadc1d7c5cc0eb13efbd6e34a7ca9e86a1bae31', 'İrem Polat', 'attendee', TRUE, '2026-10-06 03:40:00', NULL),
+ (16, 'irem.polat@example.com', 'scrypt:32768:8:1$Cjv7Zms4l2yXOLQQ$4d3807815dcbcd07b7a30f59f31ad4980c757de6d0d8fd1089fc6dee96ffe34200a86a2e8045f89f2188a8ef1dadc1d7c5cc0eb13efbd6e34a7ca9e86a1bae31', 'İrem Polat', 'attendee', TRUE, '2026-10-06 03:40:00', NULL),
  (17, 'oguz.kurt@example.com', 'scrypt:32768:8:1$BHPJlhAROChgZZQb$97069fc871dc06c844b851d62959f9bd5da3ac7ff6d79cf561b413b1cddccf671dfb3c845c50424827ac4132d25529641e1aa6ff9eb7dfb192a84e65333e7813', 'Oğuz Kurt', 'attendee', TRUE, '2026-10-08 09:41:00', NULL),
  (18, 'selin.ozkan@example.com', 'scrypt:32768:8:1$u4b1hrqFwRsjGh27$ca9f74f08759b7967dac15ce1624bf0c33bd8869b08ac5e65f74425497c535197922eb5eabaf745022862118eac5adbf64b0a8a0405da4ef7bc4562b0fa33c4a', 'Selin Özkan', 'attendee', TRUE, '2026-10-10 21:55:00', NULL),
  (19, 'baris.ucar@example.com', 'scrypt:32768:8:1$HQeu3kXhbCETUGvs$c1488ef48c7ee1d1eb7af9f95d33ced7846f589cc306d92f2ca52ded81ee8247efffb00ca8c8e3ae7beb09f071d313d925171047e1364db1a2f0e1f364a5d559', 'Barış Uçar', 'attendee', TRUE, '2026-10-13 07:03:00', NULL),
@@ -61,14 +61,26 @@ INSERT INTO users (user_id, email, password_hash, full_name, role, is_active, cr
  (39, 'berk.altun@example.com', 'scrypt:32768:8:1$rkZvttjHUdIg5urt$5aa654248ee3baa82a670ea434bc02df75826896eb9a87a15ed343e41aaf2a2805c8e7179f7eb336b2d5319dc38892304747c6c3f006e1521adbe35b6355ef39', 'Berk Altun', 'attendee', TRUE, '2026-11-15 15:56:00', NULL),
  (40, 'ilgaz.tunc@example.com', 'scrypt:32768:8:1$Y3K0htVSd1tWx6j5$bc204f1f28a5c5480643eb5ef440047c5b27f0a98cc97ec4c52d43f43f043760854a71ca3e9eb07f2b07fac2553af9d3a53e1ed2cc571b8cf6a0959b07a2c9f1', 'Ilgaz Tunç', 'attendee', TRUE, '2026-11-17 18:06:00', NULL);
 
+-- Every application ever made (weak entity, partial key application_no).
+-- 4 was rejected once and approved on the second try; 6 was rejected and has re-applied.
+INSERT INTO organizer_applications
+ (user_id, application_no, organization_name, description, website, contact_phone, status, applied_at, reviewed_at, reviewed_by) VALUES
+ (3, 1, 'Kadıköy Sahne Kolektifi', 'Independent theatre and stand-up nights in Kadıköy.', 'https://example.com/kadikoy-sahne', '+90 216 555 0101', 'approved', '2026-09-04 10:00:00', '2026-09-06 12:00:00', 1),
+ (4, 1, 'Boğaziçi Müzik Atölyesi', 'Concerts.', NULL, NULL, 'rejected', '2026-09-05 20:00:00', '2026-09-05 22:30:00', 1),
+ (4, 2, 'Boğaziçi Müzik Atölyesi', 'Acoustic concerts and music workshops.', 'https://example.com/bogazici-muzik', '+90 212 555 0202', 'approved', '2026-09-06 09:30:00', '2026-09-07 15:45:00', 1),
+ (5, 1, 'Moda Fotoğraf Kulübü', 'Photo walks and exhibitions.', NULL, NULL, 'pending', '2026-11-15 20:00:00', NULL, NULL),
+ (6, 1, 'Gece Koşucuları', 'Night running events.', 'https://example.com/gece-kosuculari', NULL, 'rejected', '2026-10-01 19:00:00', '2026-10-03 10:20:00', 1),
+ (6, 2, 'Gece Koşucuları', 'Night running events with a safety team and fixed routes.', 'https://example.com/gece-kosuculari', '+90 216 555 0606', 'pending', '2026-11-20 18:00:00', NULL, NULL),
+ (9, 1, 'Galata Caz Gecesi', 'Weekly jazz nights and jam sessions in Beyoğlu.', 'https://example.com/galata-caz', '+90 212 555 0909', 'approved', '2026-09-24 10:00:00', '2026-09-26 11:30:00', 1),
+ (10, 1, 'Üsküdar Kitap ve Söyleşi', 'Book talks, author meetings and reading clubs.', 'https://example.com/uskudar-kitap', '+90 216 555 1010', 'approved', '2026-09-26 14:00:00', '2026-09-29 09:15:00', 1);
+
+-- Profiles exist only for approved organizers; approved_at is the review time of the approving application.
 INSERT INTO organizer_profiles
- (user_id, organization_name, description, website, contact_phone, status, applied_at, reviewed_at, reviewed_by) VALUES
- (3, 'Kadıköy Sahne Kolektifi', 'Independent theatre and stand-up nights in Kadıköy.', 'https://example.com/kadikoy-sahne', '+90 216 555 0101', 'approved', '2026-09-04 10:00:00', '2026-09-06 12:00:00', 1),
- (4, 'Boğaziçi Müzik Atölyesi', 'Acoustic concerts and music workshops.', 'https://example.com/bogazici-muzik', '+90 212 555 0202', 'approved', '2026-09-06 09:30:00', '2026-09-07 15:45:00', 1),
- (5, 'Moda Fotoğraf Kulübü', 'Photo walks and exhibitions.', NULL, NULL, 'pending', '2026-11-15 20:00:00', NULL, NULL),
- (6, 'Gece Koşucuları', 'Night running events.', 'https://example.com/gece-kosuculari', NULL, 'rejected', '2026-10-01 19:00:00', '2026-10-03 10:20:00', 1),
- (9, 'Galata Caz Gecesi', 'Weekly jazz nights and jam sessions in Beyoğlu.', 'https://example.com/galata-caz', '+90 212 555 0909', 'approved', '2026-09-24 10:00:00', '2026-09-26 11:30:00', 1),
- (10, 'Üsküdar Kitap ve Söyleşi', 'Book talks, author meetings and reading clubs.', 'https://example.com/uskudar-kitap', '+90 216 555 1010', 'approved', '2026-09-26 14:00:00', '2026-09-29 09:15:00', 1);
+ (user_id, organization_name, description, website, contact_phone, status, approved_at, revoked_at) VALUES
+ (3, 'Kadıköy Sahne Kolektifi', 'Independent theatre and stand-up nights in Kadıköy.', 'https://example.com/kadikoy-sahne', '+90 216 555 0101', 'approved', '2026-09-06 12:00:00', NULL),
+ (4, 'Boğaziçi Müzik Atölyesi', 'Acoustic concerts and music workshops.', 'https://example.com/bogazici-muzik', '+90 212 555 0202', 'approved', '2026-09-07 15:45:00', NULL),
+ (9, 'Galata Caz Gecesi', 'Weekly jazz nights and jam sessions in Beyoğlu.', 'https://example.com/galata-caz', '+90 212 555 0909', 'approved', '2026-09-26 11:30:00', NULL),
+ (10, 'Üsküdar Kitap ve Söyleşi', 'Book talks, author meetings and reading clubs.', 'https://example.com/uskudar-kitap', '+90 216 555 1010', 'approved', '2026-09-29 09:15:00', NULL);
 
 
 -- =====================================================================
@@ -77,17 +89,30 @@ INSERT INTO organizer_profiles
 
 -- 10 venues with fixed IDs for the events module.
 INSERT INTO venues
- (venue_id, name, address, city, capacity, created_by, is_active) VALUES
- (1, 'Mavi Sahne', 'Kadıköy, Moda Caddesi No: 12', 'İstanbul', 800, 3, TRUE),
- (2, 'Kuzey Konser Salonu', 'Beşiktaş, Barbaros Bulvarı No: 45', 'İstanbul', 1500, 4, TRUE),
- (3, 'Ada Kültür Merkezi', 'Üsküdar, Sahil Caddesi No: 18', 'İstanbul', 650, 10, TRUE),
- (4, 'Anadolu Kongre Merkezi', 'Çankaya, Kültür Sokak No: 8', 'Ankara', 1200, 3, TRUE),
- (5, 'Rota Atölye Merkezi', 'Beyoğlu, Galata Sokak No: 21', 'İstanbul', 250, 9, TRUE),
- (6, 'Yeşil Açık Hava Sahnesi', 'Konak, Park Caddesi No: 32', 'İzmir', 2500, 4, TRUE),
- (7, 'Pera Etkinlik Salonu', 'Beyoğlu, Meşrutiyet Caddesi No: 16', 'İstanbul', 500, 9, TRUE),
- (8, 'Trakya Kültür Salonu', 'Süleymanpaşa, Cumhuriyet Caddesi No: 24', 'Tekirdağ', 700, 10, TRUE),
- (9, 'Akdeniz Sanat Merkezi', 'Muratpaşa, Sanat Sokak No: 10', 'Antalya', 900, 3, TRUE),
- (10, 'Ufuk Performans Merkezi', 'Nilüfer, Kültür Caddesi No: 36', 'Bursa', 1000, 4, TRUE);
+ (venue_id, name, address, city, created_by, is_active) VALUES
+ (1, 'Mavi Sahne', 'Kadıköy, Moda Caddesi No: 12', 'İstanbul', 3, TRUE),
+ (2, 'Kuzey Konser Salonu', 'Beşiktaş, Barbaros Bulvarı No: 45', 'İstanbul', 4, TRUE),
+ (3, 'Ada Kültür Merkezi', 'Üsküdar, Sahil Caddesi No: 18', 'İstanbul', 10, TRUE),
+ (4, 'Anadolu Kongre Merkezi', 'Çankaya, Kültür Sokak No: 8', 'Ankara', 3, TRUE),
+ (5, 'Rota Atölye Merkezi', 'Beyoğlu, Galata Sokak No: 21', 'İstanbul', 9, TRUE),
+ (6, 'Yeşil Açık Hava Sahnesi', 'Konak, Park Caddesi No: 32', 'İzmir', 4, TRUE),
+ (7, 'Pera Etkinlik Salonu', 'Beyoğlu, Meşrutiyet Caddesi No: 16', 'İstanbul', 9, TRUE),
+ (8, 'Trakya Kültür Salonu', 'Süleymanpaşa, Cumhuriyet Caddesi No: 24', 'Tekirdağ', 10, TRUE),
+ (9, 'Akdeniz Sanat Merkezi', 'Muratpaşa, Sanat Sokak No: 10', 'Antalya', 3, TRUE),
+ (10, 'Ufuk Performans Merkezi', 'Nilüfer, Kültür Caddesi No: 36', 'Bursa', 4, TRUE);
+
+-- Initial capacity for every venue, preceding the earliest seed event.
+INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES
+ (1, '2026-01-01 00:00:00', 800),
+ (2, '2026-01-01 00:00:00', 1500),
+ (3, '2026-01-01 00:00:00', 650),
+ (4, '2026-01-01 00:00:00', 1200),
+ (5, '2026-01-01 00:00:00', 250),
+ (6, '2026-01-01 00:00:00', 2500),
+ (7, '2026-01-01 00:00:00', 500),
+ (8, '2026-01-01 00:00:00', 700),
+ (9, '2026-01-01 00:00:00', 900),
+ (10, '2026-01-01 00:00:00', 1000);
 
 -- 8 active event categories with fixed IDs.
 INSERT INTO event_categories

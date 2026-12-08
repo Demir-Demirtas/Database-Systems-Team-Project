@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Organizer applications{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Organizer applications</h1>
+
+<h2 class="h5 mt-4">Waiting for review <span class="badge text-bg-warning">{{ pending|length }}</span></h2>
+{% if pending %}
+<div class="table-responsive">
+<table class="table align-middle">
+  <thead><tr><th>Applicant</th><th>Organization</th><th>Waiting</th><th>History</th><th></th></tr></thead>
+  <tbody>
+  {% for a in pending %}
+    <tr>
+      <td>{{ a.full_name }}<br><span class="small text-body-secondary">{{ a.email }}</span></td>
+      <td><strong>{{ a.organization_name }}</strong> <span class="small text-body-secondary">(application #{{ a.application_no }})</span>
+        {% if a.description %}<div class="small">{{ a.description }}</div>{% endif %}
+        <div class="small text-body-secondary">{{ a.website or '' }} {{ a.contact_phone or '' }}</div></td>
+      <td>{{ a.days_waiting }} day{{ '' if a.days_waiting == 1 else 's' }}</td>
+      <td class="small">{{ a.earlier_rejections }} earlier rejection{{ '' if a.earlier_rejections == 1 else 's' }}<br>
+        {{ a.paid_orders }} paid order{{ '' if a.paid_orders == 1 else 's' }}</td>
+      <td class="text-nowrap">
+        <form method="post" class="d-inline"
+              action="{{ url_for('auth.review_application', user_id=a.user_id, application_no=a.application_no, decision='approve') }}">
+          <button class="btn btn-sm btn-success">Approve</button></form>
+        <form method="post" class="d-inline"
+              action="{{ url_for('auth.review_application', user_id=a.user_id, application_no=a.application_no, decision='reject') }}">
+          <button class="btn btn-sm btn-outline-danger">Reject</button></form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="text-body-secondary">No pending applications.</p>
+{% endif %}
+
+<h2 class="h5 mt-4">Approved organizers</h2>
+<table class="table table-sm align-middle">
+  <thead><tr><th>Organization</th><th>Owner</th><th>Approved</th><th>Upcoming events</th><th></th></tr></thead>
+  <tbody>
+  {% for o in organizers %}
+    <tr><td>{{ o.organization_name }}</td><td>{{ o.full_name }}</td><td>{{ o.approved_at.strftime('%d %b %Y') }}</td>
+        <td>{{ o.upcoming_events }}</td>
+        <td>{% if o.upcoming_events == 0 %}
+          <form method="post" action="{{ url_for('auth.revoke_organizer', user_id=o.user_id) }}"
+                onsubmit="return confirm('Take the organizer role back from {{ o.full_name }}?')">
+            <button class="btn btn-sm btn-outline-secondary">Revoke role</button></form>
+          {% else %}<span class="small text-body-secondary">has upcoming events</span>{% endif %}</td></tr>
+  {% else %}
+    <tr><td colspan="5" class="text-body-secondary">No approved organizers.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2 class="h5 mt-4">Recently reviewed</h2>
+<table class="table table-sm">
+  <thead><tr><th>Applicant</th><th>Organization</th><th>Status</th><th>Reviewed</th><th>By</th></tr></thead>
+  <tbody>
+  {% for a in reviewed %}
+    <tr><td>{{ a.full_name }}</td><td>{{ a.organization_name }} (#{{ a.application_no }})</td>
+        <td>{% include "auth/_status_badge.html" %}</td>
+        <td>{{ a.reviewed_at.strftime('%d %b %Y') }}</td><td>{{ a.reviewer }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

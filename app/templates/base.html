@@ -22,13 +22,20 @@
             <li class="nav-item"><a class="nav-link" href="{{ url_for('tickets.index') }}">My Tickets</a></li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('social.index') }}">Following</a></li>
           {% endif %}
+          {% if session.role == 'attendee' %}
+            <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.organizer_apply') }}">Become an organizer</a></li>
+          {% endif %}
+          {% if session.role == 'organizer' %}
+            <li class="nav-item"><a class="nav-link" href="{{ url_for('admin.venues') }}">My Venues</a></li>
+          {% endif %}
           {% if session.role == 'admin' %}
             <li class="nav-item"><a class="nav-link" href="{{ url_for('admin.index') }}">Admin</a></li>
+            <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.applications') }}">Applications</a></li>
           {% endif %}
         </ul>
         <ul class="navbar-nav">
           {% if session.user_id %}
-            <li class="nav-item"><span class="navbar-text me-3">{{ session.full_name }} ({{ session.role }})</span></li>
+            <li class="nav-item"><a class="nav-link me-2" href="{{ url_for('auth.account') }}">{{ session.full_name }} ({{ session.role }})</a></li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.logout') }}">Log out</a></li>
           {% else %}
             <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.login') }}">Log in</a></li>
