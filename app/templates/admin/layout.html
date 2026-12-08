@@ -6,15 +6,15 @@
   <aside class="adm-sidebar" aria-label="Administration navigation">
     <div class="adm-brand"><span class="adm-brand-mark" aria-hidden="true">DM</span><div><strong>Data Menders</strong><small>{{ 'Administration' if session.role == 'admin' else 'Organizer tools' }}</small></div></div>
     <div class="adm-nav-label">WORKSPACE</div>
-    <nav class="adm-nav">
+    <nav class="adm-nav" aria-label="Workspace">
       {% if session.role == 'admin' %}
-      <a class="{{ 'selected' if request.endpoint == 'admin.index' else '' }}" href="{{ url_for('admin.index') }}">Overview</a>
-      <a class="{{ 'selected' if request.endpoint.startswith('admin.categor') else '' }}" href="{{ url_for('admin.categories') }}">Categories</a>
+      <a class="{{ 'selected' if request.endpoint == 'admin.index' else '' }}" {% if request.endpoint == 'admin.index' %}aria-current="page"{% endif %} href="{{ url_for('admin.index') }}">Overview</a>
+      <a class="{{ 'selected' if request.endpoint.startswith('admin.categor') else '' }}" {% if request.endpoint.startswith('admin.categor') %}aria-current="page"{% endif %} href="{{ url_for('admin.categories') }}">Categories</a>
       {% endif %}
-      <a class="{{ 'selected' if request.endpoint.startswith('admin.venue') else '' }}" href="{{ url_for('admin.venues') }}">{{ 'Venues' if session.role == 'admin' else 'My venues' }}</a>
+      <a class="{{ 'selected' if request.endpoint.startswith('admin.venue') else '' }}" {% if request.endpoint.startswith('admin.venue') %}aria-current="page"{% endif %} href="{{ url_for('admin.venues') }}">{{ 'Venues' if session.role == 'admin' else 'My venues' }}</a>
       {% if session.role == 'admin' %}
-      <a class="{{ 'selected' if request.endpoint.startswith('admin.user') else '' }}" href="{{ url_for('admin.users') }}">Users</a>
-      <a class="{{ 'selected' if request.endpoint == 'admin.reports' else '' }}" href="{{ url_for('admin.reports') }}">Reports</a>
+      <a class="{{ 'selected' if request.endpoint.startswith('admin.user') else '' }}" {% if request.endpoint.startswith('admin.user') %}aria-current="page"{% endif %} href="{{ url_for('admin.users') }}">Users</a>
+      <a class="{{ 'selected' if request.endpoint == 'admin.reports' else '' }}" {% if request.endpoint == 'admin.reports' %}aria-current="page"{% endif %} href="{{ url_for('admin.reports') }}">Reports</a>
       {% endif %}
     </nav>
     <div class="adm-sidebar-foot"><span class="adm-dot"></span> {{ session.role|capitalize }} workspace</div>
