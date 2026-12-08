@@ -92,17 +92,25 @@ CREATE TABLE venues
   name        VARCHAR(150)  NOT NULL,
   address     VARCHAR(255)  NOT NULL,
   city        VARCHAR(100)  NOT NULL,
-  capacity    INT           NOT NULL,
   created_by  INT           NOT NULL,
   is_active   BOOLEAN       NOT NULL DEFAULT TRUE,
   PRIMARY KEY (venue_id),
   FOREIGN KEY (created_by) REFERENCES users (user_id)
      ON DELETE RESTRICT,
-  CHECK (capacity > 0),
   CHECK (is_active IN (0, 1)),
   CHECK (CHAR_LENGTH(TRIM(name)) > 0),
   CHECK (CHAR_LENGTH(TRIM(address)) > 0),
   CHECK (CHAR_LENGTH(TRIM(city)) > 0)
+ );
+
+-- Effective-dated seating capacity. Each period ends at the next valid_from.
+CREATE TABLE venue_capacities
+ (venue_id    INT      NOT NULL,
+  valid_from  DATETIME NOT NULL,
+  capacity    INT      NOT NULL,
+  PRIMARY KEY (venue_id, valid_from),
+  FOREIGN KEY (venue_id) REFERENCES venues (venue_id) ON DELETE CASCADE,
+  CHECK (capacity > 0)
  );
 
 CREATE TABLE event_categories

@@ -1,5 +1,6 @@
 """Administration module — FR-05 (categories); shared dashboard foundation."""
 import secrets
+from datetime import datetime
 
 from flask import (Blueprint, abort, flash, redirect, render_template,
                    request, session, url_for)
@@ -219,24 +220,38 @@ def _lock_venue(cur, venue_id, actor):
     return _venue_owned(cur.fetchone(), actor)
 
 
-def _validate_capacity(cur, venue_id, capacity):
-    """Interim current-capacity rule: check each relevant non-cancelled event.
+# All capacity writers and event/quota writers must lock the parent venue first.
+CURRENT_CAPACITY = """(SELECT vc.capacity FROM venue_capacities vc
+                       WHERE vc.venue_id = v.venue_id AND vc.valid_from <= NOW()
+                       ORDER BY vc.valid_from DESC LIMIT 1)"""
 
-    Historical/event-date capacities require an agreed schema change. Locking
-    must also be used by the events module when changing quotas or venues.
-    """
-    cur.execute("""SELECT event_id, title, status, (start_time <= NOW()) AS started
-                   FROM events WHERE venue_id = %s AND status IN ('draft', 'published')
-                   AND end_time > NOW() ORDER BY event_id FOR UPDATE""", (venue_id,))
-    events = cur.fetchall()
-    for event in events:
-        if event["status"] == "published" and event["started"]:
-            raise VenueRuleError("Capacity cannot be changed while a published event is in progress.")
+
+def _validate_capacity_period(cur, venue_id, valid_from, capacity):
+    """Called with the venue row locked; validate [valid_from, next period)."""
+    cur.execute("SELECT valid_from FROM venue_capacities WHERE venue_id = %s AND valid_from >= %s ORDER BY valid_from LIMIT 1 FOR UPDATE",
+                (venue_id, valid_from))
+    next_period = cur.fetchone()
+    if next_period and next_period['valid_from'] == valid_from:
+        raise VenueRuleError("A capacity period already starts at this time.")
+    # Do not lower physical capacity during a running published event.
+    cur.execute("""SELECT event_id, title FROM events WHERE venue_id = %s
+                   AND status = 'published' AND start_time < %s AND end_time > %s
+                   ORDER BY event_id FOR UPDATE""", (venue_id, valid_from, valid_from))
+    if cur.fetchall():
+        raise VenueRuleError("A capacity period cannot begin during a published event.")
+    sql = """SELECT event_id, title FROM events WHERE venue_id = %s
+             AND status IN ('draft', 'published') AND start_time >= %s"""
+    params = [venue_id, valid_from]
+    if next_period:
+        sql += " AND start_time < %s"
+        params.append(next_period['valid_from'])
+    cur.execute(sql + " ORDER BY event_id FOR UPDATE", tuple(params))
+    for event in cur.fetchall():
         cur.execute("SELECT quota FROM ticket_types WHERE event_id = %s ORDER BY ticket_type_id FOR UPDATE",
-                    (event["event_id"],))
-        quota = sum(row["quota"] for row in cur.fetchall())
+                    (event['event_id'],))
+        quota = sum(row['quota'] for row in cur.fetchall())
         if quota > capacity:
-            raise VenueRuleError(f"{event['title']} has a total ticket quota of {quota:,}. Enter a capacity of at least {quota:,} for this event.")
+            raise VenueRuleError(f"{event['title']} has a total ticket quota of {quota:,}. Enter a capacity of at least {quota:,} for this period.")
 
 
 @bp.route("/venues")
@@ -248,7 +263,7 @@ def venues():
     if status not in ("all", "active", "inactive"):
         status = "all"
     sort = request.args.get("sort", "name")
-    sorts = {"name": "v.name, v.venue_id", "capacity_desc": "v.capacity DESC, v.venue_id", "capacity_asc": "v.capacity, v.venue_id"}
+    sorts = {"name": "v.name, v.venue_id", "capacity_desc": "capacity DESC, v.venue_id", "capacity_asc": "capacity, v.venue_id"}
     if sort not in sorts:
         sort = "name"
     scope = "1 = 1" if actor["role"] == "admin" else "v.created_by = %s"
@@ -265,12 +280,12 @@ def venues():
     total = query("SELECT COUNT(*) AS n FROM venues v WHERE " + where, tuple(params), one=True)["n"]
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(max(1, request.args.get("page", 1, type=int)), pages)
-    rows = query("""SELECT v.*, u.full_name AS creator,
+    rows = query("SELECT v.*, " + CURRENT_CAPACITY + " AS capacity, " + """u.full_name AS creator,
                    (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.venue_id) AS event_count,
                    (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.venue_id AND e.status = 'published' AND e.end_time > NOW()) AS live_count
                    FROM venues v JOIN users u ON u.user_id = v.created_by WHERE """ + where +
                  " ORDER BY " + sorts[sort] + " LIMIT %s OFFSET %s", tuple(params) + (PAGE_SIZE, (page - 1) * PAGE_SIZE))
-    counts = query("SELECT COUNT(*) AS total, COALESCE(SUM(v.is_active = TRUE), 0) AS active, COALESCE(SUM(v.capacity), 0) AS capacity FROM venues v WHERE " + scope, base_params, one=True)
+    counts = query("SELECT COUNT(*) AS total, COALESCE(SUM(v.is_active = TRUE), 0) AS active FROM venues v WHERE " + scope, base_params, one=True)
     return render_template("admin/venues.html", rows=rows, search=search, status=status, sort=sort,
                            page=page, pages=pages, total=total, counts=counts)
 
@@ -281,40 +296,92 @@ def _venue_form(venue_id=None):
     if venue_id is not None:
         existing = _venue_owned(query("SELECT * FROM venues WHERE venue_id = %s", (venue_id,), one=True), actor)
     limits = {"name": 150, "address": 255, "city": 100}
-    form = {key: existing[key] if existing else "" for key in (*limits, "capacity")}
+    keys = tuple(limits) + (("capacity",) if venue_id is None else ())
+    form = {key: existing[key] if existing else "" for key in keys}
     errors = {}
     if request.method == "POST":
-        form = {key: request.form.get(key, "").strip() for key in (*limits, "capacity")}
+        form = {key: request.form.get(key, "").strip() for key in keys}
         for key, limit in limits.items():
             if not form[key] or len(form[key]) > limit:
                 errors[key] = f"Enter {key} between 1 and {limit} characters."
-        try:
-            capacity = int(form["capacity"])
-            if not 1 <= capacity <= 2147483647:
-                raise ValueError
-        except ValueError:
-            errors["capacity"] = "Enter a whole number between 1 and 2,147,483,647."
+        if venue_id is None:
+            try:
+                capacity = int(form["capacity"])
+                if not 1 <= capacity <= 2147483647:
+                    raise ValueError
+            except ValueError:
+                errors["capacity"] = "Enter a whole number between 1 and 2,147,483,647."
         if not errors:
             try:
                 with transaction() as cur:
                     actor = _venue_actor(cur)
                     if venue_id is None:
-                        cur.execute("INSERT INTO venues (name, address, city, capacity, created_by) VALUES (%s, %s, %s, %s, %s)",
-                                    (form["name"], form["address"], form["city"], capacity, actor["user_id"]))
+                        cur.execute("INSERT INTO venues (name, address, city, created_by) VALUES (%s, %s, %s, %s)",
+                                    (form["name"], form["address"], form["city"], actor["user_id"]))
+                        new_id = cur.lastrowid
+                        cur.execute("INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES (%s, NOW(), %s)",
+                                    (new_id, capacity))
                     else:
-                        locked = _lock_venue(cur, venue_id, actor)
-                        if capacity != locked["capacity"]:
-                            _validate_capacity(cur, venue_id, capacity)
-                        cur.execute("UPDATE venues SET name = %s, address = %s, city = %s, capacity = %s WHERE venue_id = %s",
-                                    (form["name"], form["address"], form["city"], capacity, venue_id))
-            except VenueRuleError as exc:
-                errors["capacity"] = str(exc)
+                        _lock_venue(cur, venue_id, actor)
+                        cur.execute("UPDATE venues SET name = %s, address = %s, city = %s WHERE venue_id = %s",
+                                    (form["name"], form["address"], form["city"], venue_id))
             except Error:
                 errors["general"] = "Could not save this venue. Please try again."
             else:
                 flash("Venue created." if venue_id is None else "Venue updated.", "success")
                 return redirect(url_for("admin.venues"))
     return render_template("admin/venue_form.html", form=form, errors=errors, venue_id=venue_id), (400 if errors else 200)
+
+
+@bp.route("/venues/<int:venue_id>/capacities", methods=["GET", "POST"])
+@role_required("admin", "organizer")
+def venue_capacities(venue_id):
+    actor = _venue_actor()
+    venue = _venue_owned(query("SELECT * FROM venues WHERE venue_id = %s", (venue_id,), one=True), actor)
+    form = {"valid_from": "", "capacity": ""}
+    errors = {}
+    if request.method == "POST":
+        form = {k: request.form.get(k, "").strip() for k in form}
+        try:
+            valid_from = datetime.strptime(form['valid_from'], '%Y-%m-%dT%H:%M')
+            if valid_from.year < 1000:
+                raise ValueError
+        except ValueError:
+            errors['valid_from'] = "Choose a valid date and time."
+        try:
+            capacity = int(form['capacity'])
+            if not 1 <= capacity <= 2147483647:
+                raise ValueError
+        except ValueError:
+            errors['capacity'] = "Enter a whole number between 1 and 2,147,483,647."
+        if not errors:
+            try:
+                with transaction() as cur:
+                    actor = _venue_actor(cur)
+                    _lock_venue(cur, venue_id, actor)
+                    cur.execute("SELECT NOW() AS now")
+                    if valid_from <= cur.fetchone()['now']:
+                        raise VenueRuleError("Choose a future effective time; past capacity periods are immutable.")
+                    _validate_capacity_period(cur, venue_id, valid_from, capacity)
+                    cur.execute("SELECT NOW() AS now")
+                    if valid_from <= cur.fetchone()['now']:
+                        raise VenueRuleError("The effective time has passed. Choose a later time.")
+                    cur.execute("INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES (%s, %s, %s)",
+                                (venue_id, valid_from, capacity))
+            except VenueRuleError as exc:
+                errors['general'] = str(exc)
+            except IntegrityError:
+                errors['general'] = "This capacity period conflicts with an existing record."
+            except Error:
+                errors['general'] = "Could not schedule capacity. Please try again."
+            else:
+                flash("Capacity period scheduled.", "success")
+                return redirect(url_for("admin.venue_capacities", venue_id=venue_id))
+    periods = query("""SELECT valid_from, capacity, LEAD(valid_from) OVER (ORDER BY valid_from) AS valid_until,
+                       (valid_from <= NOW()) AS effective_started
+                       FROM venue_capacities WHERE venue_id = %s ORDER BY valid_from DESC""", (venue_id,))
+    return render_template("admin/venue_capacities.html", venue=venue, periods=periods,
+                           form=form, errors=errors), (400 if errors else 200)
 
 
 @bp.route("/venues/new", methods=["GET", "POST"])
@@ -378,7 +445,7 @@ def venue_delete(venue_id):
 
 @bp.route("/venues/<int:venue_id>")
 def venue_detail(venue_id):
-    venue = query("SELECT venue_id, name, address, city, capacity, is_active FROM venues WHERE venue_id = %s", (venue_id,), one=True)
+    venue = query("SELECT v.venue_id, v.name, v.address, v.city, v.is_active, " + CURRENT_CAPACITY + " AS capacity FROM venues v WHERE v.venue_id = %s", (venue_id,), one=True)
     if venue is None:
         abort(404)
     upcoming = query("""SELECT e.title, e.start_time, e.end_time, c.name AS category

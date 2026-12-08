@@ -49,7 +49,16 @@ class AdminConstraints(unittest.TestCase):
         return row[0]
 
     def test_capacity_positive(self):
-        self.rejected("UPDATE venues SET capacity = %s WHERE venue_id = %s", (0, self.venue_id()), 3819)
+        self.rejected("UPDATE venue_capacities SET capacity = %s WHERE venue_id = %s", (0, self.venue_id()), 3819)
+
+    def test_capacity_period_unique(self):
+        self.cur.execute("SELECT venue_id, valid_from, capacity FROM venue_capacities ORDER BY venue_id, valid_from LIMIT 1")
+        row = self.cur.fetchone()
+        self.assertIsNotNone(row)
+        self.rejected("INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES (%s, %s, %s)", row, 1062)
+
+    def test_capacity_venue_fk(self):
+        self.rejected("INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES (%s, %s, %s)", (-1, '2026-01-01', 100), 1452)
 
     def test_venue_name_not_blank(self):
         self.rejected("UPDATE venues SET name = %s WHERE venue_id = %s", ("   ", self.venue_id()), 3819)

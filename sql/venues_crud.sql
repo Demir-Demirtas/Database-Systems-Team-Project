@@ -18,31 +18,37 @@ START TRANSACTION;
 
 -- C: Create a new venue.
 INSERT INTO venues
- (name, address, city, capacity, created_by)
+ (name, address, city, created_by)
 VALUES
- ('CRUD Demo Venue', 'Demo Street No: 1', 'İstanbul', 300, @creator_id);
+ ('CRUD Demo Venue', 'Demo Street No: 1', 'İstanbul', @creator_id);
 
 SET @venue_id = LAST_INSERT_ID();
+INSERT INTO venue_capacities (venue_id, valid_from, capacity)
+VALUES (@venue_id, NOW(), 300);
 
 -- R: Read venue details and creator information.
 SELECT v.venue_id, v.name, v.address, v.city,
-       v.capacity, v.is_active, u.full_name AS creator
+       vc.capacity, v.is_active, u.full_name AS creator
 FROM venues v
 JOIN users u ON u.user_id = v.created_by
+JOIN venue_capacities vc ON vc.venue_id = v.venue_id
 WHERE v.venue_id = @venue_id;
 
 -- U: Edit the venue.
 -- Only the owner may perform this organizer operation.
 -- The demo venue has no events, so its capacity can safely be changed.
 UPDATE venues
-SET name = 'CRUD Demo Venue (renamed)',
-    capacity = 450
+SET name = 'CRUD Demo Venue (renamed)'
 WHERE venue_id = @venue_id
   AND created_by = @creator_id;
 
-SELECT venue_id, name, capacity
-FROM venues
-WHERE venue_id = @venue_id;
+-- Add a future capacity period. This temporary venue has no events.
+-- Production writes lock the parent and check all event quotas in the affected period.
+SELECT venue_id FROM venues WHERE venue_id = @venue_id FOR UPDATE;
+INSERT INTO venue_capacities (venue_id, valid_from, capacity)
+VALUES (@venue_id, NOW() + INTERVAL 1 DAY, 450);
+SELECT venue_id, valid_from, capacity
+FROM venue_capacities WHERE venue_id = @venue_id ORDER BY valid_from;
 
 -- U: Retire the venue without deleting its history.
 UPDATE venues

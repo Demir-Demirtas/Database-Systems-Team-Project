@@ -65,8 +65,10 @@ CREATE TABLE favorites
 # Rows for the other modules' tables, used only by the tests below.
 # Other members' sample follows/favorites are cleared first so the expected counts are exact.
 FIXTURES = """
-INSERT INTO venues (venue_id, name, address, city, capacity, created_by) VALUES
- (1, 'Test Hall', 'Test St. 1', 'Istanbul', 500, 1);
+INSERT INTO venues (venue_id, name, address, city, created_by) VALUES
+ (1, 'Test Hall', 'Test St. 1', 'Istanbul', 1);
+INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES
+ (1, '2026-01-01 00:00:00', 500);
 INSERT INTO event_categories (category_id, name) VALUES (1, 'Concert');
 INSERT INTO events (event_id, organizer_id, venue_id, category_id, title, start_time, end_time, status) VALUES
  (1, 3, 1, 1, 'Future show A', '2030-01-10 20:00:00', '2030-01-10 22:00:00', 'published'),
