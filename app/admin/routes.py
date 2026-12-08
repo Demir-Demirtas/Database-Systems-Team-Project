@@ -423,3 +423,47 @@ def reports():
                    total_revenue=sum(r["total_revenue"] for r in monthly),
                    max_revenue=max((r["total_revenue"] for r in monthly), default=0))
     return render_template("admin/reports.html", **context)
+
+
+# FR-07: user directory. Account lifecycle mutations remain pending team agreement.
+@bp.route("/users")
+@role_required("admin")
+def users():
+    search = request.args.get("q", "").strip()[:255]
+    role = request.args.get("role", "all")
+    status = request.args.get("status", "all")
+    if role not in ("all", "admin", "organizer", "attendee"):
+        role = "all"
+    if status not in ("all", "active", "inactive", "deleted"):
+        status = "all"
+    page = max(1, request.args.get("page", 1, type=int))
+    conditions = ["1 = 1"]
+    params = []
+    if search:
+        conditions.append("(LOCATE(%s, u.full_name) > 0 OR LOCATE(%s, u.email) > 0)")
+        params.extend((search, search))
+    if role != "all":
+        conditions.append("u.role = %s")
+        params.append(role)
+    if status == "active":
+        conditions.append("u.is_active = TRUE AND u.deleted_at IS NULL")
+    elif status == "inactive":
+        conditions.append("u.is_active = FALSE AND u.deleted_at IS NULL")
+    elif status == "deleted":
+        conditions.append("u.deleted_at IS NOT NULL")
+    where = " AND ".join(conditions)
+    total = query("SELECT COUNT(*) AS n FROM users u WHERE " + where,
+                  tuple(params), one=True)["n"]
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(page, pages)
+    rows = query("""SELECT u.user_id, u.full_name, u.email, u.role, u.is_active,
+                      u.created_at, u.deleted_at FROM users u WHERE """ + where +
+                 " ORDER BY u.full_name, u.user_id LIMIT %s OFFSET %s",
+                 tuple(params) + (PAGE_SIZE, (page - 1) * PAGE_SIZE))
+    counts = query("""SELECT COUNT(*) AS total,
+                      COALESCE(SUM(is_active = TRUE AND deleted_at IS NULL), 0) AS active,
+                      COALESCE(SUM(is_active = FALSE AND deleted_at IS NULL), 0) AS inactive,
+                      COALESCE(SUM(deleted_at IS NOT NULL), 0) AS deleted
+                      FROM users""", one=True)
+    return render_template("admin/users.html", rows=rows, counts=counts, search=search,
+                           role=role, status=status, page=page, pages=pages, total=total)

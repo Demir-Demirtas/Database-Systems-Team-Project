@@ -1,0 +1,21 @@
+{% extends "admin/layout.html" %}
+{% block admin_title %}Users{% endblock %}
+{% block admin_content %}
+<header class="adm-heading"><div><div class="adm-eyebrow">MANAGEMENT / FR-07</div><h1>User directory</h1><p>Review account roles, registration details and access status.</p></div></header>
+<div class="adm-stats">
+{% for label,value,hint in [('Total users',counts.total,'Registered accounts'),('Active',counts.active,'Enabled accounts'),('Inactive',counts.inactive,'Disabled accounts'),('Deleted',counts.deleted,'Soft-deleted accounts')] %}<article class="adm-stat"><span>{{ label }}</span><strong>{{ value }}</strong><small>{{ hint }}</small></article>{% endfor %}
+</div>
+<section class="adm-panel">
+<form method="get" class="adm-filter" action="{{ url_for('admin.users') }}">
+<div><label for="q">Search users</label><input id="q" class="form-control" name="q" value="{{ search }}" maxlength="255" placeholder="Name or email"></div>
+<div><label for="status">Status</label><select class="form-select" id="status" name="status">{% for val,label in [('all','All statuses'),('active','Active'),('inactive','Inactive'),('deleted','Deleted')] %}<option value="{{ val }}" {% if status == val %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+<div><label for="role">Role</label><select class="form-select" id="role" name="role">{% for val,label in [('all','All roles'),('admin','Admin'),('organizer','Organizer'),('attendee','Attendee')] %}<option value="{{ val }}" {% if role == val %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+<button class="adm-btn" type="submit">Filter</button><a class="adm-btn adm-btn-light" href="{{ url_for('admin.users') }}">Reset</a>
+</form>
+<div class="table-responsive"><table class="adm-table"><thead><tr><th scope="col">Account</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Registered</th></tr></thead><tbody>
+{% for row in rows %}<tr><td><strong>{{ row.full_name }}</strong><small class="adm-description">{{ row.email }}</small><small class="adm-id">#{{ row.user_id }}</small></td><td>{{ row.role|capitalize }}</td><td><span class="adm-status {{ 'adm-active' if row.is_active and not row.deleted_at else 'adm-inactive' }}">{{ 'Deleted' if row.deleted_at else ('Active' if row.is_active else 'Inactive') }}</span></td><td>{{ row.created_at.strftime('%d %b %Y') }}</td></tr>{% else %}<tr><td colspan="4" class="adm-empty"><strong>No users found</strong><p>Try a different search, role or status.</p></td></tr>{% endfor %}
+</tbody></table></div>
+<div class="adm-pagination"><span>{{ total }} matching users · Page {{ page }} of {{ pages }}</span><div>{% if page > 1 %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.users', q=search, role=role, status=status, page=page-1) }}">Previous</a>{% endif %}{% if page < pages %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.users', q=search, role=role, status=status, page=page+1) }}">Next</a>{% endif %}</div></div>
+</section>
+<div class="adm-note mt-3"><strong>Account access</strong><p>Account status and role changes are not enabled in this version. Password hashes are never included in the user directory.</p></div>
+{% endblock %}
