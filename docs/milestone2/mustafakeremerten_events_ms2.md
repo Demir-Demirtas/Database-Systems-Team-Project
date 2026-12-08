@@ -97,7 +97,7 @@ erDiagram
 
 My module has no 1:1 relationship. The one 1:1 relationship of the project (users and organizer_profiles) belongs to Demir.
 
-Two rules cannot be written as a constraint in one table and are checked in the application: the sales period of a ticket type must end before the event starts, and the total quota of an event must not be above the venue capacity (the operation is refused and a warning message is shown).
+Two rules cannot be written as a constraint in one table and are checked in the application: the sales period of a ticket type must end by the event start, and the total quota of an event must not be above the venue capacity (the operation is refused and a warning message is shown).
 
 ## 4. Mapping to relational tables
 
@@ -130,7 +130,7 @@ The planned tables are number 5 (events) and 6 (ticket_types) of the team's ten.
 | created_at | DATETIME | | NOT NULL, default current time |
 | cancelled_at | DATETIME | | NULL unless the event is cancelled |
 
-A CHECK makes `cancelled_at` required exactly when the status is 'cancelled'. Indexes: (status, start_time) for search and upcoming lists, category_id, venue_id, (organizer_id, start_time) for the organizer's list, and a FULLTEXT index on (title, description) for keyword search.
+CHECKs make `cancelled_at` required exactly when the status is 'cancelled' and not earlier than `created_at`, keep `created_at` before the start, and reject blank titles and ticket type names. The status check is case sensitive. Indexes: (status, start_time) for search and upcoming lists, category_id, venue_id, (organizer_id, start_time) for the organizer's list, and a FULLTEXT index on (title, description) for keyword search.
 
 ### ticket_types
 
@@ -152,8 +152,8 @@ All of these rules are enforced by the DBMS and not only in Python (NFR-03).
 
 The sample data is made up, because no public dataset contains ticket types, quotas and sales periods. `sql/data.sql` holds 30 events and 60 ticket types, as in the team's ID plan. A larger set (about 5,000 events and 100,000 tickets) is planned for the NFR-05 performance test.
 
-- 30 events (IDs 1 to 30). Titles and descriptions are written by hand, and the duration depends on the category (a concert lasts a few hours, a festival a few days). Events 1 to 10 are in the past and 11 to 30 are upcoming, so both exist. 22 are published, 4 cancelled and 4 draft. Drafts are in the future and a cancelled event is cancelled before it starts.
-- 60 ticket types (IDs 1 to 60), 1 to 3 per event, from the names Standard, Student, Early Bird and VIP. Student is cheaper than Standard and VIP more expensive. The sum of the quotas of an event is at most 100, which fits every venue, and sales start 6 to 8 weeks before the event.
+- 30 events (IDs 1 to 30). Titles and descriptions are written by hand, and the duration depends on the category (a concert lasts a few hours, a festival a few days). Events 1 to 10 are in the past and 11 to 30 are upcoming, so both exist. Every event is created after its organizer's account and before its sales start. 22 are published, 4 cancelled and 4 draft. Drafts are in the future and a cancelled event is cancelled before it starts.
+- 60 ticket types (IDs 1 to 60), 1 to 3 per event, from the names Standard, Student, Early Bird and VIP. Student is cheaper than Standard and VIP more expensive. The sum of the quotas of an event is at most 100, which fits every venue, and sales start 4 to 8 weeks before the event and end at the event start.
 - Order of loading: users, organizer_profiles, venues, event_categories, events, ticket_types, then Salih's orders and tickets. His script uses these events and ticket types, so no ticket is created above a quota or outside a sales period.
 
 I loaded this data on MySQL 8 and checked the counts, the status mix, that no draft is in the past and that sales periods end by the event start.
@@ -163,14 +163,14 @@ I loaded this data on MySQL 8 and checked the counts, the status mix, that no dr
 | Operation | Role | What happens in the database |
 |---|---|---|
 | Create event (C) | Organizer | INSERT into events with status 'draft' and the logged-in organizer as owner. Categories and venues for the form come from SELECT. |
-| Edit event (U) | Owner | UPDATE the event WHERE it belongs to the organizer and is not cancelled. If 0 rows change, the request is refused (HTTP 403). |
-| Publish event (U) | Owner | UPDATE status to 'published' only for a future draft that has at least one ticket type (EXISTS subquery). |
-| Cancel event (U) | Owner | One transaction: set the event to 'cancelled', then set its paid orders to 'cancelled'. If either fails, both are rolled back. |
+| Edit event (U) | Owner | UPDATE the event WHERE it belongs to the organizer and is not cancelled. If 0 rows change, the request is refused (HTTP 403). Title and description can always change. Start and end time, venue and category can change only while no ticket has been sold; a new venue and category must be active and the venue must hold the event's total quota. |
+| Publish event (U) | Owner | UPDATE status to 'published' only for a future draft that has at least one ticket type, an active venue and category, and an approved, active organizer (EXISTS subqueries). |
+| Cancel event (U) | Owner | One transaction: set an own, published, upcoming event to 'cancelled', then set its paid orders to 'cancelled' only if that event was cancelled by this organizer. If either fails, both are rolled back. |
 | Delete event (D) | Owner | DELETE only when no ticket exists. Ticket types go with it by CASCADE. If tickets exist, the foreign key refuses and the user is asked to cancel instead. |
-| Add, edit, remove ticket type (C, U, D) | Owner | INSERT for a non-cancelled event of the organizer. UPDATE and DELETE only when no ticket exists for the type. Duplicate names, bad prices and bad dates are rejected by the constraints. |
-| List my events (R) | Organizer | SELECT with counts of ticket types and sold tickets, 20 per page. |
-| Search events (R) | Anyone | Parameterized SELECT with optional filters on published events, 20 per page. |
-| Event page (R) | Anyone | One SELECT for the event, one aggregate for the ticket types and remaining seats. Drafts can only be opened by their organizer. |
+| Add, edit, remove ticket type (C, U, D) | Owner | INSERT for an upcoming, non-cancelled event of the organizer, only if the sales period ends by the event start and the total quota stays within the venue capacity (checked again on every quota change). UPDATE and DELETE only when no ticket exists for the type, and a published event keeps at least one type. Duplicate names, bad prices and bad dates are rejected by the constraints. |
+| List my events (R) | Organizer | SELECT with counts of ticket types and sold tickets, 20 per page (keyset paging, newest first). |
+| Search events (R) | Anyone | Parameterized SELECT with optional filters on published events of approved, active organizers, 20 per page with keyset paging. The keyword is cleaned first (search operators and words under 3 letters removed). |
+| Event page (R) | Anyone | One SELECT for the event, one aggregate for the ticket types and remaining seats. Drafts can only be opened by their organizer; cancelled events and events of suspended organizers are shown as not on sale. |
 
 ## 8. Relational DBMS
 
@@ -180,116 +180,18 @@ The project uses MySQL 8.4 with the InnoDB engine, accessed with mysql-connector
 
 | ID | Purpose | Techniques |
 |---|---|---|
-| Q-E1 | Event search with filters and paging (FR-12, NFR-05) | Join of events, venues and categories, a derived table with MIN(price) per event, FULLTEXT MATCH, LIMIT and OFFSET |
-| Q-E2 | Ticket types of an event with remaining seats and sales state (FR-12) | LEFT JOIN with a condition on paid orders, COUNT, GROUP BY, CASE |
-| Q-E3 | Organizer's events with tickets sold, revenue and "can be deleted" (FR-09, FR-10) | LEFT JOINs over four tables, GROUP BY, SUM, COUNT |
-| Q-E4 | Events in the next 7 days without any sale (FR-20) | Nested query with NOT EXISTS |
-| Q-E5 | Ticket types priced above the average of their category (FR-11) | Correlated subquery with AVG |
-| Q-E6 | City and category pairs with the most upcoming events (FR-12) | Join, GROUP BY, HAVING, ORDER BY |
+| Q-10 | Event search with filters and paging (FR-12, NFR-05) | Join of events, venues, categories and the organizer, a derived table with the lowest price of the ticket types not yet closed, FULLTEXT MATCH in boolean mode, LIMIT with keyset paging |
+| Q-11 | Ticket types of an event with remaining seats and sales state (FR-12) | LEFT JOIN with a condition on paid orders, COUNT, GROUP BY, CASE |
+| Q-12 | Organizer's events with tickets sold, revenue and "can be deleted" (FR-09, FR-10) | LEFT JOINs over four tables, GROUP BY, SUM, COUNT, keyset paging |
+| Q-13 | Events in the next 7 days without any sale (FR-20) | Nested query with NOT EXISTS |
+| Q-14 | Ticket types of published events priced above the average of their category (FR-11) | Correlated subquery with AVG |
+| Q-15 | City and category pairs with the most upcoming events (FR-12) | Join, GROUP BY, HAVING, ORDER BY |
 
-I ran all six on MySQL 8, together with the cancel transaction and the rejection of invalid data (wrong dates, bad status, negative price, zero quota, duplicate name, unknown organizer and deleting an event with tickets). All behaved as described above.
+The IDs are the ones in the team report. The SQL is not repeated here, so it cannot drift from the code:
+the queries are in `sql/events_queries.sql` and the statements that change data (create, edit, publish,
+cancel, delete, ticket types) are in `sql/events_crud.sql`. Both files run in the MySQL client.
 
-```sql
--- Q-E1 search (an optional condition is only added when its filter is used)
-SELECT e.event_id, e.title, e.start_time, v.name AS venue, v.city,
-       c.name AS category, p.min_price
-FROM events e
-JOIN venues v           ON v.venue_id    = e.venue_id
-JOIN event_categories c ON c.category_id = e.category_id
-LEFT JOIN (SELECT event_id, MIN(price) AS min_price
-           FROM ticket_types GROUP BY event_id) p ON p.event_id = e.event_id
-WHERE e.status = 'published' AND e.start_time >= %s
-  AND (%s IS NULL OR e.start_time < %s)
-  AND (%s IS NULL OR e.category_id = %s)
-  AND (%s IS NULL OR v.city = %s)
-  AND (%s IS NULL OR p.min_price <= %s)
-  AND (%s IS NULL OR MATCH(e.title, e.description) AGAINST (%s IN NATURAL LANGUAGE MODE))  -- the application adds each optional condition only when its filter is used
-ORDER BY e.start_time
-LIMIT 20 OFFSET %s;
-
--- Q-E2 remaining seats per ticket type
-SELECT tt.ticket_type_id, tt.name, tt.price, tt.quota,
-       tt.quota - COUNT(o.order_id) AS remaining,
-       CASE WHEN NOW() < tt.sales_start THEN 'not_started'
-            WHEN NOW() > tt.sales_end   THEN 'closed'
-            WHEN tt.quota - COUNT(o.order_id) <= 0 THEN 'sold_out'
-            ELSE 'on_sale' END AS sale_state
-FROM ticket_types tt
-LEFT JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
-LEFT JOIN orders  o ON o.order_id = t.order_id AND o.status = 'paid'
-WHERE tt.event_id = %s
-GROUP BY tt.ticket_type_id, tt.name, tt.price, tt.quota, tt.sales_start, tt.sales_end
-ORDER BY tt.price;
-
--- Q-E3 organizer's events with sales
-SELECT e.event_id, e.title, e.start_time, e.status,
-       COUNT(DISTINCT tt.ticket_type_id) AS type_count,
-       COUNT(o.order_id) AS tickets_sold,
-       COALESCE(SUM(CASE WHEN o.order_id IS NOT NULL THEN tt.price END), 0) AS revenue,
-       (COUNT(t.ticket_id) = 0) AS deletable
-FROM events e
-LEFT JOIN ticket_types tt ON tt.event_id = e.event_id
-LEFT JOIN tickets t       ON t.ticket_type_id = tt.ticket_type_id
-LEFT JOIN orders o        ON o.order_id = t.order_id AND o.status = 'paid'
-WHERE e.organizer_id = %s
-GROUP BY e.event_id, e.title, e.start_time, e.status
-ORDER BY e.start_time DESC
-LIMIT 20 OFFSET %s;
-
--- Q-E4 published events in the next 7 days without a paid ticket
-SELECT e.event_id, e.title, e.start_time
-FROM events e
-WHERE e.organizer_id = %s AND e.status = 'published'
-  AND e.start_time BETWEEN NOW() AND NOW() + INTERVAL 7 DAY
-  AND NOT EXISTS (SELECT 1 FROM ticket_types tt
-                  JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
-                  JOIN orders  o ON o.order_id = t.order_id AND o.status = 'paid'
-                  WHERE tt.event_id = e.event_id);
-
--- Q-E5 ticket types priced above the average of their category
-SELECT e.title, tt.name, tt.price
-FROM ticket_types tt
-JOIN events e ON e.event_id = tt.event_id
-WHERE tt.price > (SELECT AVG(tt2.price) FROM ticket_types tt2
-                  JOIN events e2 ON e2.event_id = tt2.event_id
-                  WHERE e2.category_id = e.category_id);
-
--- Q-E6 popular city and category pairs
-SELECT v.city, c.name AS category, COUNT(*) AS upcoming_events
-FROM events e
-JOIN venues v           ON v.venue_id = e.venue_id
-JOIN event_categories c ON c.category_id = e.category_id
-WHERE e.status = 'published' AND e.start_time > NOW()
-GROUP BY v.city, c.name
-HAVING COUNT(*) >= 5
-ORDER BY upcoming_events DESC;
-```
-
-Statements that change data (they only act when nothing has been sold, and only for the owner):
-
-```sql
--- edit a ticket type (FR-11)
-UPDATE ticket_types tt
-JOIN events e ON e.event_id = tt.event_id
-SET tt.name = %s, tt.price = %s, tt.quota = %s, tt.sales_start = %s, tt.sales_end = %s
-WHERE tt.ticket_type_id = %s AND e.organizer_id = %s AND e.status <> 'cancelled'
-  AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.ticket_type_id = tt.ticket_type_id);
-
--- delete an event (FR-10)
-DELETE FROM events
-WHERE event_id = %s AND organizer_id = %s
-  AND NOT EXISTS (SELECT 1 FROM ticket_types tt
-                  JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
-                  WHERE tt.event_id = events.event_id);
-
--- cancel an event (FR-10): both statements in one transaction
-UPDATE events SET status = 'cancelled', cancelled_at = NOW()
-WHERE event_id = %s AND organizer_id = %s AND status = 'published';
-
-UPDATE orders o
-SET o.status = 'cancelled', o.cancelled_at = NOW()
-WHERE o.status = 'paid'
-  AND EXISTS (SELECT 1 FROM tickets t
-              JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
-              WHERE t.order_id = o.order_id AND tt.event_id = %s);
-```
+I ran both files on MySQL with the team's full sample data, together with tests of the cancel transaction,
+the capacity rule under two concurrent sessions, and the rejection of invalid data (wrong dates, bad
+status, negative price, zero quota, blank names, duplicate name, unknown organizer and deleting an
+event with tickets). All behaved as described above.

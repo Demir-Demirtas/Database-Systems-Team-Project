@@ -108,9 +108,12 @@ CREATE TABLE events
   FOREIGN KEY (category_id) REFERENCES event_categories (category_id)
      ON DELETE RESTRICT,
   CHECK (end_time > start_time),
-  CHECK (status IN ('draft', 'published', 'cancelled')),
+  CHECK (created_at <= start_time),
+  CHECK (CHAR_LENGTH(TRIM(title)) > 0),
+  CHECK (status COLLATE utf8mb4_bin IN ('draft', 'published', 'cancelled')),
   CHECK ((status = 'cancelled' AND cancelled_at IS NOT NULL)
       OR (status <> 'cancelled' AND cancelled_at IS NULL)),
+  CHECK (cancelled_at IS NULL OR cancelled_at >= created_at),
   INDEX idx_events_status_start (status, start_time),
   INDEX idx_events_category (category_id),
   INDEX idx_events_venue (venue_id),
@@ -130,6 +133,7 @@ CREATE TABLE ticket_types
   UNIQUE (event_id, name),
   FOREIGN KEY (event_id) REFERENCES events (event_id)
      ON DELETE CASCADE,
+  CHECK (CHAR_LENGTH(TRIM(name)) > 0),
   CHECK (price >= 0),
   CHECK (quota > 0),
   CHECK (sales_end > sales_start),
