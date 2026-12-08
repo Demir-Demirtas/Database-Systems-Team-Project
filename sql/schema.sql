@@ -9,7 +9,7 @@ CREATE DATABASE data_menders CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE data_menders;
 
 -- =====================================================================
--- Demir Demirtaş — users, organizer_profiles
+-- Demir Demirtaş — users, organizer_profiles, organizer_applications
 -- =====================================================================
 CREATE TABLE users
  (user_id        INT           AUTO_INCREMENT,
@@ -28,8 +28,37 @@ CREATE TABLE users
   CHECK (deleted_at IS NULL OR (is_active = FALSE AND deleted_at >= created_at))
  );
 
+-- One row per user who has been approved as an organizer at least once
+-- (1:1 with users, the PK is shared with users). events and follows reference
+-- this table, so the DBMS itself refuses events or follows for users who were
+-- never approved. Applications, including pending and rejected ones, are kept
+-- in organizer_applications below.
 CREATE TABLE organizer_profiles
  (user_id            INT,
+  organization_name  VARCHAR(100)  NOT NULL,
+  description        TEXT,
+  website            VARCHAR(255),
+  contact_phone      VARCHAR(20),
+  status             VARCHAR(20)   NOT NULL DEFAULT 'approved',
+  approved_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  revoked_at         DATETIME,
+  PRIMARY KEY (user_id),
+  UNIQUE (organization_name),
+  FOREIGN KEY (user_id) REFERENCES users (user_id)
+     ON DELETE CASCADE,
+  CHECK (status IN ('approved', 'revoked')),
+  CHECK (CHAR_LENGTH(TRIM(organization_name)) > 0),
+  CHECK ((status = 'approved' AND revoked_at IS NULL)
+      OR (status = 'revoked'  AND revoked_at IS NOT NULL)),
+  CHECK (revoked_at IS NULL OR revoked_at >= approved_at)
+ );
+
+-- Weak entity: every organizer application ever made. The owner is users,
+-- application_no is the partial key (1, 2, 3 … per user). Rows are only
+-- inserted; the review fields are filled once when an admin decides.
+CREATE TABLE organizer_applications
+ (user_id            INT,
+  application_no     INT,
   organization_name  VARCHAR(100)  NOT NULL,
   description        TEXT,
   website            VARCHAR(255),
@@ -38,12 +67,15 @@ CREATE TABLE organizer_profiles
   applied_at         DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
   reviewed_at        DATETIME,
   reviewed_by        INT,
-  PRIMARY KEY (user_id),
-  UNIQUE (organization_name),
+  PRIMARY KEY (user_id, application_no),
   FOREIGN KEY (user_id) REFERENCES users (user_id)
      ON DELETE CASCADE,
   FOREIGN KEY (reviewed_by) REFERENCES users (user_id)
      ON DELETE RESTRICT,
+  -- at most one pending application per user (NULL for decided rows, and UNIQUE allows many NULLs)
+  UNIQUE KEY uq_one_pending_application ((CASE WHEN status = 'pending' THEN user_id END)),
+  INDEX idx_applications_status (status, applied_at),
+  CHECK (application_no >= 1),
   CHECK (status IN ('pending', 'approved', 'rejected')),
   CHECK (CHAR_LENGTH(TRIM(organization_name)) > 0),
   CHECK ((status = 'pending'  AND reviewed_at IS NULL     AND reviewed_by IS NULL)
