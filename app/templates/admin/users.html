@@ -1,7 +1,7 @@
 {% extends "admin/layout.html" %}
 {% block admin_title %}Users{% endblock %}
 {% block admin_content %}
-<header class="adm-heading"><div><div class="adm-eyebrow">MANAGEMENT / FR-07</div><h1>User directory</h1><p>Review account roles, registration details and access status.</p></div></header>
+<header class="adm-heading"><div><div class="adm-eyebrow">MANAGEMENT / FR-07</div><h1>User directory</h1><p>Manage account availability and review registered users.</p></div><a class="adm-btn adm-btn-light" href="{{ url_for('admin.user_audit') }}">Q-05 consistency audit</a></header>
 <div class="adm-stats">
 {% for label,value,hint in [('Total users',counts.total,'Registered accounts'),('Active',counts.active,'Enabled accounts'),('Inactive',counts.inactive,'Disabled accounts'),('Deleted',counts.deleted,'Soft-deleted accounts')] %}<article class="adm-stat"><span>{{ label }}</span><strong>{{ value }}</strong><small>{{ hint }}</small></article>{% endfor %}
 </div>
@@ -12,10 +12,15 @@
 <div><label for="role">Role</label><select class="form-select" id="role" name="role">{% for val,label in [('all','All roles'),('admin','Admin'),('organizer','Organizer'),('attendee','Attendee')] %}<option value="{{ val }}" {% if role == val %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
 <button class="adm-btn" type="submit">Filter</button><a class="adm-btn adm-btn-light" href="{{ url_for('admin.users') }}">Reset</a>
 </form>
-<div class="table-responsive"><table class="adm-table"><thead><tr><th scope="col">Account</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Registered</th></tr></thead><tbody>
-{% for row in rows %}<tr><td><strong>{{ row.full_name }}</strong><small class="adm-description">{{ row.email }}</small><small class="adm-id">#{{ row.user_id }}</small></td><td>{{ row.role|capitalize }}</td><td><span class="adm-status {{ 'adm-active' if row.is_active and not row.deleted_at else 'adm-inactive' }}">{{ 'Deleted' if row.deleted_at else ('Active' if row.is_active else 'Inactive') }}</span></td><td>{{ row.created_at.strftime('%d %b %Y') }}</td></tr>{% else %}<tr><td colspan="4" class="adm-empty"><strong>No users found</strong><p>Try a different search, role or status.</p></td></tr>{% endfor %}
+<div class="table-responsive"><table class="adm-table"><thead><tr><th scope="col">Account</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Registered</th><th scope="col">Actions</th></tr></thead><tbody>
+{% for row in rows %}<tr><td><strong>{{ row.full_name }}</strong><small class="adm-description">{{ row.email }}</small><small class="adm-id">#{{ row.user_id }}</small></td><td>{{ row.role|capitalize }}</td><td><span class="adm-status {{ 'adm-active' if row.is_active and not row.deleted_at else 'adm-inactive' }}">{{ 'Deleted' if row.deleted_at else ('Active' if row.is_active else 'Inactive') }}</span></td><td>{{ row.created_at.strftime('%d %b %Y') }}</td><td><div class="adm-actions">
+{% if row.deleted_at %}<span class="adm-protected">Deleted · locked</span>
+{% elif row.role == 'admin' %}<span class="adm-protected">Protected admin</span>
+{% elif row.is_active and row.role == 'organizer' and row.has_live_events %}<span class="adm-protected" title="Upcoming or ongoing published events">Active events · protected</span>
+{% else %}<form method="post" action="{{ url_for('admin.user_status', user_id=row.user_id) }}" onsubmit="return confirm('Change this account’s access status?')"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="active" value="{{ 0 if row.is_active else 1 }}"><button type="submit" class="adm-btn adm-small {{ 'adm-btn-danger' if row.is_active else 'adm-btn-light' }}">{{ 'Suspend' if row.is_active else 'Reactivate' }}</button></form>{% endif %}
+</div></td></tr>{% else %}<tr><td colspan="5" class="adm-empty"><strong>No users found</strong><p>Try a different search, role or status.</p></td></tr>{% endfor %}
 </tbody></table></div>
 <div class="adm-pagination"><span>{{ total }} matching users · Page {{ page }} of {{ pages }}</span><div>{% if page > 1 %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.users', q=search, role=role, status=status, page=page-1) }}">Previous</a>{% endif %}{% if page < pages %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.users', q=search, role=role, status=status, page=page+1) }}">Next</a>{% endif %}</div></div>
 </section>
-<div class="adm-note mt-3"><strong>Account access</strong><p>Account status and role changes are not enabled in this version. Password hashes are never included in the user directory.</p></div>
+<div class="adm-note mt-3"><strong>Account access</strong><p>Suspension changes access only; it does not delete records or change roles. Organizer approval and revocation are managed through Applications. Administrators, deleted accounts and organizers with live or upcoming published events are protected.</p></div>
 {% endblock %}

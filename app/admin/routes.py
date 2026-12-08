@@ -425,7 +425,7 @@ def reports():
     return render_template("admin/reports.html", **context)
 
 
-# FR-07: user directory. Account lifecycle mutations remain pending team agreement.
+# FR-07: user directory and account availability management.
 @bp.route("/users")
 @role_required("admin")
 def users():
@@ -457,7 +457,10 @@ def users():
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(page, pages)
     rows = query("""SELECT u.user_id, u.full_name, u.email, u.role, u.is_active,
-                      u.created_at, u.deleted_at FROM users u WHERE """ + where +
+                      u.created_at, u.deleted_at,
+                      EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = u.user_id
+                              AND e.status = 'published' AND e.end_time > NOW()) AS has_live_events
+                      FROM users u WHERE """ + where +
                  " ORDER BY u.full_name, u.user_id LIMIT %s OFFSET %s",
                  tuple(params) + (PAGE_SIZE, (page - 1) * PAGE_SIZE))
     counts = query("""SELECT COUNT(*) AS total,
@@ -467,3 +470,72 @@ def users():
                       FROM users""", one=True)
     return render_template("admin/users.html", rows=rows, counts=counts, search=search,
                            role=role, status=status, page=page, pages=pages, total=total)
+
+
+class AccountRuleError(Exception):
+    """A requested account transition would violate a business rule."""
+
+
+@bp.route("/users/<int:user_id>/status", methods=["POST"])
+@role_required("admin")
+def user_status(user_id):
+    target = request.form.get("active")
+    if target not in ("0", "1"):
+        abort(400)
+    try:
+        with transaction() as cur:
+            # Recheck the acting administrator inside the transaction.
+            actor = _venue_actor(cur)
+            if actor["role"] != "admin":
+                abort(403)
+            cur.execute("SELECT user_id, role, is_active, deleted_at FROM users WHERE user_id = %s FOR UPDATE", (user_id,))
+            account = cur.fetchone()
+            if account is None:
+                abort(404)
+            if account["deleted_at"] is not None:
+                raise AccountRuleError("Deleted accounts cannot be reactivated or suspended.")
+            # Protect every administrator (including the acting admin) from suspension.
+            if account["role"] == "admin":
+                raise AccountRuleError("Administrator accounts are protected from status changes.")
+            if target == "0" and account["role"] == "organizer":
+                cur.execute("""SELECT event_id FROM events
+                    WHERE organizer_id = %s AND status = 'published' AND end_time > NOW()
+                    LIMIT 1 FOR UPDATE""", (user_id,))
+                if cur.fetchone() is not None:
+                    raise AccountRuleError("This organizer has an upcoming or ongoing published event. Resolve it before suspending the account.")
+            cur.execute("UPDATE users SET is_active = %s WHERE user_id = %s", (int(target), user_id))
+    except AccountRuleError as exc:
+        flash(str(exc), "warning")
+    except Error:
+        flash("Could not change account status. Please try again.", "danger")
+    else:
+        flash("Account reactivated." if target == "1" else "Account suspended.", "success")
+    return redirect(url_for("admin.users"))
+
+
+# Same three checks as Q-05 in sql/accounts_queries.sql (Demir's revised schema).
+Q05 = """SELECT u.user_id, u.role, op.status AS profile_status, 'organizer without approved profile' AS problem
+FROM users u
+LEFT JOIN organizer_profiles op ON op.user_id = u.user_id
+WHERE u.role = 'organizer' AND (op.user_id IS NULL OR op.status <> 'approved')
+UNION ALL
+SELECT u.user_id, u.role, op.status, 'approved profile but user is not organizer'
+FROM organizer_profiles op
+JOIN users u ON u.user_id = op.user_id
+WHERE op.status = 'approved' AND u.role <> 'organizer'
+UNION ALL
+SELECT op.user_id, u.role, op.status, 'profile without an approved application'
+FROM organizer_profiles op
+JOIN users u ON u.user_id = op.user_id
+WHERE NOT EXISTS (SELECT 1 FROM organizer_applications a
+                  WHERE a.user_id = op.user_id AND a.status = 'approved')"""
+
+
+@bp.route("/users/audit")
+@role_required("admin")
+def user_audit():
+    try:
+        issues = query(Q05)
+    except Error:
+        return render_template("admin/user_audit.html", issues=[], error=True), 503
+    return render_template("admin/user_audit.html", issues=issues, error=False)

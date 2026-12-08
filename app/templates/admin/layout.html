@@ -13,7 +13,7 @@
       {% endif %}
       <a class="{{ 'selected' if request.endpoint.startswith('admin.venue') else '' }}" href="{{ url_for('admin.venues') }}">{{ 'Venues' if session.role == 'admin' else 'My venues' }}</a>
       {% if session.role == 'admin' %}
-      <a class="{{ 'selected' if request.endpoint == 'admin.users' else '' }}" href="{{ url_for('admin.users') }}">Users</a>
+      <a class="{{ 'selected' if request.endpoint.startswith('admin.user') else '' }}" href="{{ url_for('admin.users') }}">Users</a>
       <a class="{{ 'selected' if request.endpoint == 'admin.reports' else '' }}" href="{{ url_for('admin.reports') }}">Reports</a>
       {% endif %}
     </nav>
