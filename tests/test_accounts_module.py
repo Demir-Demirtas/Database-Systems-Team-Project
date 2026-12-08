@@ -182,6 +182,7 @@ HAS_CHILDREN = {errorcode.ER_ROW_IS_REFERENCED_2}                 # 1451
 
 
 # ---------------------------------------------------------------- application SQL
+from app.auth.routes import APPROVE_INSERT_PROFILE, APPROVE_UPDATE_PROFILE  # noqa: E402
 # The same statements as sql/accounts_crud.sql and the Flask routes, with %s parameters.
 SQL = {
     "LOCK_USER": "SELECT user_id FROM users WHERE user_id = %s AND is_active = TRUE FOR UPDATE",
@@ -194,13 +195,6 @@ SQL = {
                "WHERE user_id = %s AND status = 'pending'"),
     "APPROVE_APP": ("UPDATE organizer_applications SET status = 'approved', reviewed_at = NOW(), reviewed_by = %s "
                     "WHERE user_id = %s AND status = 'pending'"),
-    "APPROVE_PROFILE": (
-        "INSERT INTO organizer_profiles (user_id, organization_name, description, website, contact_phone) "
-        "SELECT a.user_id, a.organization_name, a.description, a.website, a.contact_phone "
-        "FROM organizer_applications a WHERE a.user_id = %s AND a.application_no = %s "
-        "ON DUPLICATE KEY UPDATE organization_name = a.organization_name, description = a.description, "
-        "website = a.website, contact_phone = a.contact_phone, "
-        "status = 'approved', approved_at = NOW(), revoked_at = NULL"),
     "APPROVE_ROLE": "UPDATE users SET role = 'organizer' WHERE user_id = %s AND role = 'attendee' AND is_active = TRUE",
     "REVOKE_PROFILE": (
         "UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
@@ -227,7 +221,8 @@ def approve(cur, uid, admin=1):
         return False
     n = rows[0]["application_no"] if isinstance(rows[0], dict) else rows[0][0]
     cur.execute(SQL["APPROVE_APP"], (admin, uid))
-    cur.execute(SQL["APPROVE_PROFILE"], (uid, n))
+    cur.execute(APPROVE_UPDATE_PROFILE, (n, uid))
+    cur.execute(APPROVE_INSERT_PROFILE, (uid, n, uid))
     cur.execute(SQL["APPROVE_ROLE"], (uid,))
     return True
 
@@ -479,12 +474,15 @@ def test_life_cycle_and_queries():
     before = snapshot()
     with open(os.path.join(ROOT, "sql", "accounts_crud.sql"), encoding="utf-8") as f:
         crud = re.sub(r"\bdata_menders\b", TEST_DB, f.read())
-    last = None
+    results_seen = []
     for stmt in statements(crud):
         cur.execute(stmt)
         if cur.with_rows:
-            last = cur.fetchall()
-    check("sql/accounts_crud.sql runs end to end and deletes its demo account", last == [(0, 0, 0)], last)
+            results_seen.append(cur.fetchall())
+    check("sql/accounts_crud.sql runs end to end and deletes its demo account", [(0, 0, 0)] in results_seen)
+    anon = results_seen[-1][0]
+    check("anonymization example erases the personal data and keeps the orders",
+          anon[1:5] == ("deleted-2@deleted.invalid", "Deleted user", 0, 1) and anon[5] > 0, anon)
     check("sql/accounts_crud.sql leaves the data unchanged", snapshot() == before)
     conn.close()
 
@@ -504,7 +502,8 @@ def test_concurrent_approval():
         if rows:
             time.sleep(0.5)          # hold the lock so the other admin has to wait
             cur.execute(SQL["APPROVE_APP"], (1, 5))
-            cur.execute(SQL["APPROVE_PROFILE"], (5, rows[0][0]))
+            cur.execute(APPROVE_UPDATE_PROFILE, (rows[0][0], 5))
+            cur.execute(APPROVE_INSERT_PROFILE, (5, rows[0][0], 5))
             cur.execute(SQL["APPROVE_ROLE"], (5,))
         conn.commit()
         outcome[label] = len(rows)
@@ -605,6 +604,146 @@ def test_flask():
     conn.close()
 
 
+def test_flask_accounts():
+    print("\n== 6. Flask account, application and review pages (FR-03, FR-04, FR-07) ==")
+    fresh_db()
+    from app import create_app
+    from app.config import Config
+
+    class TestConfig(Config):
+        DB_NAME = TEST_DB
+        TESTING = True
+        SECRET_KEY = "test"
+
+    app = create_app(TestConfig)
+    user, admin = app.test_client(), app.test_client()
+    conn = connect(TEST_DB)
+    cur = conn.cursor(dictionary=True)
+    PW = "DemoPass123!"
+
+    def login(c, email, pw=PW):
+        return c.post("/auth/login", data={"email": email, "password": pw})
+
+    check("anonymous user is sent to login from /auth/account", user.get("/auth/account").status_code == 302)
+    login(user, "ayse.yilmaz@example.com")
+    login(admin, "admin@example.com")
+    r = user.get("/auth/account")
+    check("account page shows the user's data", r.status_code == 200 and b"ayse.yilmaz@example.com" in r.data)
+    check("attendee sees 'Become an organizer' in the menu", b"Become an organizer" in user.get("/").data)
+    check("attendee gets 403 on the review page", user.get("/auth/applications").status_code == 403)
+
+    # FR-03 name and password
+    user.post("/auth/account/name", data={"full_name": "Ayşe Y."})
+    cur.execute("SELECT full_name FROM users WHERE user_id = 2")
+    check("name change is stored", cur.fetchone()["full_name"] == "Ayşe Y.")
+    user.post("/auth/account/password", data={"current": "wrong", "password": "NewPass123!", "confirm": "NewPass123!"})
+    cur.execute("SELECT password_hash FROM users WHERE user_id = 2")
+    check("wrong current password does not change the password", check_password_hash(cur.fetchone()["password_hash"], PW))
+    user.post("/auth/account/password", data={"current": PW, "password": "NewPass123!", "confirm": "NewPass123!"})
+    cur.execute("SELECT password_hash FROM users WHERE user_id = 2")
+    check("password change is stored as a new hash", check_password_hash(cur.fetchone()["password_hash"], "NewPass123!"))
+
+    # FR-04 apply → reject → re-apply → approve
+    def apply(c, name, **extra):
+        return c.post("/auth/organizer-apply", data={"organization_name": name, "description": "d", **extra})
+    r = apply(user, "Kadıköy Sahne Kolektifi")
+    check("name of an existing organizer is refused", b"already uses this name" in r.data)
+    r = apply(user, "Ayşe Events", website="ftp://x")
+    check("invalid website is refused", b"must start with http" in r.data)
+    apply(user, "Ayşe Events", website="https://ayse.example.com")
+    r = apply(user, "Ayşe Events 2")
+    check("second application while one is pending gets 403", r.status_code == 403)
+    r = admin.get("/auth/applications")
+    check("admin sees the new application in the pending list (Q-01)",
+          r.status_code == 200 and "Ayşe Events".encode() in r.data and b"Elif" in r.data)
+    admin.post("/auth/applications/2/1/reject")
+    apply(user, "Ayşe Events")
+    cur.execute("SELECT application_no, status FROM organizer_applications WHERE user_id = 2 ORDER BY application_no")
+    check("re-application gets number 2 and keeps the rejected one",
+          [(r["application_no"], r["status"]) for r in cur.fetchall()] == [(1, "rejected"), (2, "pending")])
+    check("unknown decision gives 404", admin.post("/auth/applications/2/2/promote").status_code == 404)
+    check("a user cannot review (403)", user.post("/auth/applications/2/2/approve").status_code == 403)
+    admin.post("/auth/applications/2/2/approve")
+    cur.execute("SELECT u.role, op.status, op.organization_name FROM users u "
+                "JOIN organizer_profiles op ON op.user_id = u.user_id WHERE u.user_id = 2")
+    check("approval creates the profile and gives the organizer role",
+          cur.fetchone() == {"role": "organizer", "status": "approved", "organization_name": "Ayşe Events"})
+    r = admin.post("/auth/applications/2/2/approve", follow_redirects=True)
+    check("approving the same application twice is refused", b"already been reviewed" in r.data)
+    check("new role is visible to the user without logging in again",
+          b"(organizer)" in user.get("/").data and b"Become an organizer" not in user.get("/").data)
+    cur.execute(query_file()["Q-05"])
+    check("Q-05 audit is empty after the web approval", cur.fetchall() == [])
+
+    # two approved applicants with the same organization name: second approval is refused, nothing changes
+    cur.execute("INSERT INTO organizer_applications (user_id, application_no, organization_name) "
+                "VALUES (11, 1, 'Ayşe Events')")
+    r = admin.post("/auth/applications/11/1/approve", follow_redirects=True)
+    cur.execute("SELECT a.status, u.role FROM organizer_applications a JOIN users u ON u.user_id = a.user_id "
+                "WHERE a.user_id = 11")
+    check("duplicate organization name on approval rolls back the whole review",
+          b"already uses this organization name" in r.data and cur.fetchone() == {"status": "pending", "role": "attendee"})
+    cur.execute("DELETE FROM organizer_applications WHERE user_id = 11")
+
+    # FR-07 revoke
+    r = admin.post("/auth/organizers/3/revoke", follow_redirects=True)
+    cur.execute("SELECT role FROM users WHERE user_id = 3")
+    check("organizer with upcoming events cannot be revoked", b"Not revoked" in r.data
+          and cur.fetchone()["role"] == "organizer")
+    admin.post("/auth/organizers/2/revoke")
+    cur.execute("SELECT u.role, op.status FROM users u JOIN organizer_profiles op ON op.user_id = u.user_id "
+                "WHERE u.user_id = 2")
+    check("revoking sets role attendee and profile revoked", cur.fetchone() == {"role": "attendee", "status": "revoked"})
+    cur.execute(query_file()["Q-05"])
+    check("Q-05 audit is empty after the web revocation", cur.fetchall() == [])
+
+    # FR-03 close the account
+    r = user.post("/auth/account/delete", data={"password": "wrong"}, follow_redirects=True)
+    check("delete with a wrong password is refused", b"Password is not correct" in r.data)
+    org = app.test_client()
+    cur.execute("SELECT email FROM users WHERE user_id = 3")
+    login(org, cur.fetchone()["email"])
+    r = org.post("/auth/account/delete", data={"password": PW}, follow_redirects=True)
+    check("organizer with upcoming events cannot delete the account", b"upcoming published events" in r.data)
+    r = admin.post("/auth/account/deactivate", data={"password": PW}, follow_redirects=True)
+    check("admin cannot close the own account", b"Administrator accounts" in r.data)
+
+    cur.execute("SELECT COUNT(*) AS n FROM orders WHERE user_id = 2")
+    ORDERS_OF_2 = cur.fetchone()["n"]
+    user.post("/auth/account/delete", data={"password": "NewPass123!"})
+    cur.execute("SELECT email, full_name, is_active, deleted_at IS NOT NULL AS deleted, role FROM users WHERE user_id = 2")
+    u = cur.fetchone()
+    check("user with orders is anonymized, not deleted",
+          u == {"email": "deleted-2@deleted.invalid", "full_name": "Deleted user", "is_active": 0, "deleted": 1,
+                "role": "attendee"}, u)
+    cur.execute("SELECT (SELECT COUNT(*) FROM orders WHERE user_id = 2) AS orders, "
+                "(SELECT COUNT(*) FROM follows WHERE user_id = 2) AS follows")
+    check("orders are kept, follows are removed", cur.fetchone() == {"orders": ORDERS_OF_2, "follows": 0})
+    with user.session_transaction() as s:
+        check("session ends after deleting the account", "user_id" not in s)
+    check("old password no longer works", b"Incorrect" in login(user, "ayse.yilmaz@example.com", "NewPass123!").data)
+
+    new = app.test_client()
+    new.post("/auth/register", data={"full_name": "Temp", "email": "temp@example.com",
+                                     "password": "Secret123!", "confirm": "Secret123!"})
+    login(new, "temp@example.com", "Secret123!")
+    apply(new, "Temp Org")
+    new.post("/auth/account/delete", data={"password": "Secret123!"})
+    cur.execute("SELECT (SELECT COUNT(*) FROM users WHERE email = 'temp@example.com') AS users, "
+                "(SELECT COUNT(*) FROM organizer_applications a WHERE a.organization_name = 'Temp Org') AS apps")
+    check("user with no orders or events is deleted, applications cascade", cur.fetchone() == {"users": 0, "apps": 0})
+
+    d = app.test_client()
+    cur.execute("SELECT email FROM users WHERE user_id = 12")
+    login(d, cur.fetchone()["email"])
+    d.post("/auth/account/deactivate", data={"password": PW})
+    cur.execute("SELECT is_active, deleted_at FROM users WHERE user_id = 12")
+    check("deactivate sets is_active = FALSE and keeps the data", cur.fetchone() == {"is_active": 0, "deleted_at": None})
+    cur.execute(query_file()["Q-05"])
+    check("Q-05 audit is empty at the end", cur.fetchall() == [])
+    conn.close()
+
+
 if __name__ == "__main__":
     try:
         test_load()
@@ -612,6 +751,7 @@ if __name__ == "__main__":
         test_life_cycle_and_queries()
         test_concurrent_approval()
         test_flask()
+        test_flask_accounts()
     finally:
         try:
             conn = connect()

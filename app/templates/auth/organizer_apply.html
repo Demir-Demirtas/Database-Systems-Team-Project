@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Become an organizer{% endblock %}
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-lg-8">
+    <h1 class="h3 mb-3">Become an organizer</h1>
+    {% if session.role == 'organizer' %}
+      <div class="alert alert-success">You are already an organizer.</div>
+    {% elif session.role == 'admin' %}
+      <div class="alert alert-info">Administrators do not need to apply.</div>
+    {% elif pending %}
+      <div class="alert alert-warning">Your application #{{ pending.application_no }} for
+        <strong>{{ pending.organization_name }}</strong> is waiting for review
+        (sent {{ pending.applied_at.strftime('%d %b %Y %H:%M') }}).</div>
+    {% endif %}
+
+    {% if can_apply %}
+    {% if history %}<p class="text-body-secondary">The form is filled in with your last application. You can change it before sending.</p>{% endif %}
+    <form method="post" novalidate class="mb-4">
+      <div class="mb-3">
+        <label class="form-label" for="organization_name">Organization name</label>
+        <input class="form-control {% if errors.organization_name %}is-invalid{% endif %}" id="organization_name"
+               name="organization_name" value="{{ form.organization_name or '' }}" maxlength="100" required>
+        {% if errors.organization_name %}<div class="invalid-feedback">{{ errors.organization_name }}</div>{% endif %}
+      </div>
+      <div class="mb-3">
+        <label class="form-label" for="description">Description</label>
+        <textarea class="form-control" id="description" name="description" rows="4">{{ form.description or '' }}</textarea>
+      </div>
+      <div class="row">
+        <div class="col-md-7 mb-3">
+          <label class="form-label" for="website">Website (optional)</label>
+          <input class="form-control {% if errors.website %}is-invalid{% endif %}" id="website" name="website"
+                 value="{{ form.website or '' }}" placeholder="https://…" maxlength="255">
+          {% if errors.website %}<div class="invalid-feedback">{{ errors.website }}</div>{% endif %}
+        </div>
+        <div class="col-md-5 mb-3">
+          <label class="form-label" for="contact_phone">Phone (optional)</label>
+          <input class="form-control {% if errors.contact_phone %}is-invalid{% endif %}" id="contact_phone"
+                 name="contact_phone" value="{{ form.contact_phone or '' }}" maxlength="20">
+          {% if errors.contact_phone %}<div class="invalid-feedback">{{ errors.contact_phone }}</div>{% endif %}
+        </div>
+      </div>
+      <button class="btn btn-primary" type="submit">Send application</button>
+    </form>
+    {% endif %}
+
+    {% if history %}
+    <h2 class="h5">Your applications</h2>
+    <table class="table table-sm">
+      <thead><tr><th>#</th><th>Organization</th><th>Status</th><th>Applied</th><th>Reviewed</th></tr></thead>
+      <tbody>
+      {% for a in history %}
+        <tr><td>{{ a.application_no }}</td><td>{{ a.organization_name }}</td>
+            <td>{% include "auth/_status_badge.html" %}</td>
+            <td>{{ a.applied_at.strftime('%d %b %Y') }}</td>
+            <td>{{ a.reviewed_at.strftime('%d %b %Y') if a.reviewed_at else '—' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
