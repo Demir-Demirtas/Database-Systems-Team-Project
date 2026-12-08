@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{% block admin_title %}Administration{% endblock %}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}">
+<div class="adm-shell">
+  <aside class="adm-sidebar" aria-label="Administration navigation">
+    <div class="adm-brand"><span class="adm-brand-mark" aria-hidden="true">DM</span><div><strong>Data Menders</strong><small>Administration</small></div></div>
+    <div class="adm-nav-label">WORKSPACE</div>
+    <nav class="adm-nav">
+      <a class="{{ 'selected' if request.endpoint == 'admin.index' else '' }}" href="{{ url_for('admin.index') }}">Overview</a>
+      <a class="{{ 'selected' if request.endpoint.startswith('admin.categor') else '' }}" href="{{ url_for('admin.categories') }}">Categories</a>
+      <span class="adm-pending">Venues <small>Planned</small></span>
+      <span class="adm-pending">Users <small>Planned</small></span>
+      <span class="adm-pending">Reports <small>Planned</small></span>
+    </nav>
+    <div class="adm-sidebar-foot"><span class="adm-dot"></span> {{ session.role|capitalize }} workspace</div>
+  </aside>
+  <section class="adm-main">{% block admin_content %}{% endblock %}</section>
+</div>
+{% endblock %}

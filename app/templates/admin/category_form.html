@@ -1,0 +1,11 @@
+{% extends "admin/layout.html" %}
+{% block admin_title %}{{ 'Edit category' if category_id else 'New category' }}{% endblock %}
+{% block admin_content %}
+<header class="adm-heading"><div><div class="adm-eyebrow">MANAGEMENT / CATEGORIES</div><h1>{{ 'Edit category' if category_id else 'New category' }}</h1><p>{{ 'Update the category details.' if category_id else 'Create a reusable event classification.' }}</p></div><a class="adm-btn adm-btn-light" href="{{ url_for('admin.categories') }}">Back to categories</a></header>
+<section class="adm-panel adm-pad adm-form"><h2>Category details</h2><p>Category names must be unique. Availability is managed separately.</p>
+{% if errors.general %}<div class="alert alert-danger" role="alert">{{ errors.general }}</div>{% endif %}
+<form method="post"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}">
+<label for="name">Category name <span class="text-danger">*</span></label><input id="name" name="name" value="{{ form.name }}" maxlength="100" required class="form-control {{ 'is-invalid' if errors.name else '' }}" placeholder="e.g. Photography">{% if errors.name %}<div class="invalid-feedback">{{ errors.name }}</div>{% endif %}
+<label for="description" class="mt-4">Description <small>Optional</small></label><textarea id="description" name="description" class="form-control {{ 'is-invalid' if errors.description else '' }}" rows="5" placeholder="Describe the types of events in this category.">{{ form.description }}</textarea>{% if errors.description %}<div class="invalid-feedback">{{ errors.description }}</div>{% endif %}
+<div class="adm-form-actions"><a class="adm-btn adm-btn-light" href="{{ url_for('admin.categories') }}">Cancel</a><button type="submit" class="adm-btn">{{ 'Save changes' if category_id else 'Create category' }}</button></div></form></section>
+{% endblock %}

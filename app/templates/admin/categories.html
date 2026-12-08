@@ -1,0 +1,23 @@
+{% extends "admin/layout.html" %}
+{% block admin_title %}Categories{% endblock %}
+{% block admin_content %}
+<header class="adm-heading"><div><div class="adm-eyebrow">MANAGEMENT / CATEGORIES</div><h1>Event categories</h1><p>Manage classifications and availability.</p></div><a class="adm-btn" href="{{ url_for('admin.category_create') }}">+ New category</a></header>
+<div class="adm-stats adm-stats-three">
+  {% for label,value,hint in [('Total categories', counts.total, 'All classifications'), ('Active', counts.active, 'Available for use'), ('Inactive', counts.total-counts.active, 'Retired classifications')] %}<article class="adm-stat"><span>{{ label }}</span><strong>{{ value }}</strong><small>{{ hint }}</small></article>{% endfor %}
+</div>
+<section class="adm-panel">
+  <form method="get" class="adm-filter" action="{{ url_for('admin.categories') }}">
+    <div><label for="q">Search categories</label><input id="q" class="form-control" name="q" value="{{ search }}" maxlength="100" placeholder="Name or description"></div>
+    <div><label for="status">Status</label><select id="status" class="form-select" name="status">{% for val,label in [('all','All statuses'),('active','Active'),('inactive','Inactive')] %}<option value="{{ val }}" {% if status == val %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    <button class="adm-btn" type="submit">Filter</button><a class="adm-btn adm-btn-light" href="{{ url_for('admin.categories') }}">Reset</a>
+  </form>
+  <div class="table-responsive"><table class="adm-table"><thead><tr><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Events</th><th scope="col">Actions</th></tr></thead><tbody>
+  {% for row in rows %}<tr><td><strong>{{ row.name }}</strong><small class="adm-description">{{ row.description or 'No description' }}</small><small class="adm-id">#{{ row.category_id }}</small></td><td><span class="adm-status {{ 'adm-active' if row.is_active else 'adm-inactive' }}">{{ 'Active' if row.is_active else 'Inactive' }}</span></td><td>{{ row.event_count }}</td><td><div class="adm-actions">
+    <a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.category_edit', category_id=row.category_id) }}">Edit</a>
+    <form method="post" action="{{ url_for('admin.category_status', category_id=row.category_id) }}" onsubmit="return confirm('Change the availability of this category?')"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="active" value="{{ 0 if row.is_active else 1 }}"><button type="submit" class="adm-btn adm-btn-light adm-small">{{ 'Deactivate' if row.is_active else 'Activate' }}</button></form>
+    {% if row.event_count == 0 %}<form method="post" action="{{ url_for('admin.category_delete', category_id=row.category_id) }}" onsubmit="return confirm('Permanently delete this unused category?')"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><button type="submit" class="adm-btn adm-btn-danger adm-small">Delete</button></form>{% else %}<span class="adm-protected" title="Referenced by existing events">Protected</span>{% endif %}
+  </div></td></tr>{% else %}<tr><td colspan="4" class="adm-empty"><strong>No categories found</strong><p>Try a different search or status filter.</p></td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="adm-pagination"><span>{{ total }} matching categories · Page {{ page }} of {{ pages }}</span><div>{% if page > 1 %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.categories', q=search, status=status, page=page-1) }}">Previous</a>{% endif %}{% if page < pages %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.categories', q=search, status=status, page=page+1) }}">Next</a>{% endif %}</div></div>
+</section>
+{% endblock %}
