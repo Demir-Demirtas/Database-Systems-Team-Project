@@ -88,13 +88,20 @@ FOR UPDATE;
 UPDATE organizer_applications
 SET status = 'approved', reviewed_at = NOW(), reviewed_by = @admin_id
 WHERE user_id = @uid AND status = 'pending';
+-- A revoked profile is re-activated with the new details ...
+UPDATE organizer_profiles op
+JOIN organizer_applications a ON a.user_id = op.user_id AND a.application_no = @app_no
+SET op.organization_name = a.organization_name, op.description = a.description,
+    op.website = a.website, op.contact_phone = a.contact_phone,
+    op.status = 'approved', op.approved_at = NOW(), op.revoked_at = NULL
+WHERE op.user_id = @uid;
+-- ... otherwise the first approval creates it. (Not ON DUPLICATE KEY UPDATE: a clash on the
+-- UNIQUE organization_name would then silently update another organizer's profile.)
 INSERT INTO organizer_profiles (user_id, organization_name, description, website, contact_phone)
 SELECT a.user_id, a.organization_name, a.description, a.website, a.contact_phone
 FROM organizer_applications a
 WHERE a.user_id = @uid AND a.application_no = @app_no
-ON DUPLICATE KEY UPDATE organization_name = a.organization_name, description = a.description,
-                        website = a.website, contact_phone = a.contact_phone,
-                        status = 'approved', approved_at = NOW(), revoked_at = NULL;
+  AND NOT EXISTS (SELECT 1 FROM organizer_profiles p WHERE p.user_id = @uid);
 UPDATE users SET role = 'organizer'
 WHERE user_id = @uid AND role = 'attendee' AND is_active = TRUE;
 COMMIT;
@@ -131,7 +138,7 @@ WHERE u.user_id = @uid;
 -- D  Delete the account (FR-03)
 -- ---------------------------------------------------------------------
 -- Q-04: the row may be deleted only if no order, venue, event or review refers to it.
--- Otherwise the application anonymizes it instead (see accounts_queries.sql).
+-- Otherwise the application anonymizes it instead (next section).
 SELECT NOT (EXISTS (SELECT 1 FROM orders o WHERE o.user_id = @uid)
          OR EXISTS (SELECT 1 FROM venues v WHERE v.created_by = @uid)
          OR EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = @uid)
@@ -143,3 +150,28 @@ DELETE FROM users WHERE user_id = @uid;
 SELECT (SELECT COUNT(*) FROM users WHERE user_id = @uid)                  AS users_left,
        (SELECT COUNT(*) FROM organizer_profiles WHERE user_id = @uid)     AS profiles_left,
        (SELECT COUNT(*) FROM organizer_applications WHERE user_id = @uid) AS applications_left;
+
+-- ---------------------------------------------------------------------
+-- D' Anonymize an account that cannot be deleted (FR-03)
+-- ---------------------------------------------------------------------
+-- User 2 has paid orders, so the row must stay for the organizers' sales reports.
+-- Personal data is removed instead. Shown inside a transaction that is rolled back,
+-- so the sample data stays unchanged. In the application the password hash is a
+-- hash of a random string, so nobody can log in again.
+SET @uid = 2;
+START TRANSACTION;
+SELECT user_id FROM users WHERE user_id = @uid FOR UPDATE;
+DELETE FROM follows WHERE user_id = @uid OR organizer_id = @uid;
+DELETE FROM favorites WHERE user_id = @uid;
+DELETE FROM organizer_applications WHERE user_id = @uid AND status = 'pending';
+UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW()
+WHERE user_id = @uid AND status = 'approved';
+UPDATE users
+SET email = CONCAT('deleted-', user_id, '@deleted.invalid'), full_name = 'Deleted user',
+    password_hash = 'scrypt:32768:8:1$random$not-a-real-hash', role = 'attendee',
+    is_active = FALSE, deleted_at = NOW()
+WHERE user_id = @uid;
+SELECT user_id, email, full_name, is_active, deleted_at IS NOT NULL AS deleted,
+       (SELECT COUNT(*) FROM orders o WHERE o.user_id = @uid) AS orders_kept
+FROM users WHERE user_id = @uid;
+ROLLBACK;

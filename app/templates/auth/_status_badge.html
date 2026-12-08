@@ -1,0 +1,2 @@
+{% set colors = {'pending': 'warning', 'approved': 'success', 'rejected': 'danger', 'revoked': 'secondary'} %}
+<span class="badge text-bg-{{ colors[a.status] }}">{{ a.status }}</span>

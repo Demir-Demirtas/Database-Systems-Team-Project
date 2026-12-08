@@ -1,11 +1,13 @@
-"""Accounts & authentication — owner: Demir Demirtaş (FR-01 … FR-04, NFR-01, NFR-02)."""
+"""Accounts & authentication — owner: Demir Demirtaş (FR-01 … FR-04, FR-07, NFR-01, NFR-02)."""
 import re
+import secrets
 
-from flask import Blueprint, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from mysql.connector import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from ..db import execute, query
+from ..db import execute, query, transaction
+from .decorators import login_required, role_required
 
 bp = Blueprint("auth", __name__)
 
@@ -112,7 +114,298 @@ def logout():
     return redirect(url_for("main.index"))
 
 
-# TODO (Demir):
-#   FR-03  /auth/account          — update name/password, deactivate or delete account
-#   FR-04  /auth/organizer-apply  — create organizer_profiles row with status 'pending'
-#          /admin approval of applications can live here or in the admin blueprint
+# ---------------------------------------------------------------- shared SQL
+# Q-04: may the row be physically deleted? (same as sql/accounts_queries.sql)
+CAN_HARD_DELETE = (
+    "SELECT NOT (EXISTS (SELECT 1 FROM orders o WHERE o.user_id = %s)"
+    "         OR EXISTS (SELECT 1 FROM venues v WHERE v.created_by = %s)"
+    "         OR EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = %s)"
+    "         OR EXISTS (SELECT 1 FROM organizer_applications r WHERE r.reviewed_by = %s)) AS can_hard_delete"
+)
+UPCOMING_EVENTS = (
+    "SELECT COUNT(*) AS n FROM events "
+    "WHERE organizer_id = %s AND status = 'published' AND start_time > NOW()"
+)
+APPROVE_UPDATE_PROFILE = (
+    "UPDATE organizer_profiles op "
+    "JOIN organizer_applications a ON a.user_id = op.user_id AND a.application_no = %s "
+    "SET op.organization_name = a.organization_name, op.description = a.description, "
+    "    op.website = a.website, op.contact_phone = a.contact_phone, "
+    "    op.status = 'approved', op.approved_at = NOW(), op.revoked_at = NULL "
+    "WHERE op.user_id = %s"
+)
+APPROVE_INSERT_PROFILE = (
+    "INSERT INTO organizer_profiles (user_id, organization_name, description, website, contact_phone) "
+    "SELECT a.user_id, a.organization_name, a.description, a.website, a.contact_phone "
+    "FROM organizer_applications a WHERE a.user_id = %s AND a.application_no = %s "
+    "AND NOT EXISTS (SELECT 1 FROM organizer_profiles p WHERE p.user_id = %s)"
+)
+APPLICATION_HISTORY = (
+    "SELECT a.application_no, a.organization_name, a.status, a.applied_at, a.reviewed_at, "
+    "       r.full_name AS reviewer "
+    "FROM organizer_applications a LEFT JOIN users r ON r.user_id = a.reviewed_by "
+    "WHERE a.user_id = %s ORDER BY a.application_no DESC"
+)
+
+
+def _clean(value, limit):
+    value = (value or "").strip()
+    return value[:limit] if value else None
+
+
+# ---------------------------------------------------------------- FR-03 account page
+@bp.route("/account")
+@login_required
+def account():
+    uid = session["user_id"]
+    user = query("SELECT user_id, email, full_name, role, created_at FROM users WHERE user_id = %s",
+                 (uid,), one=True)
+    profile = query("SELECT organization_name, status, approved_at, revoked_at "
+                    "FROM organizer_profiles WHERE user_id = %s", (uid,), one=True)
+    history = query(APPLICATION_HISTORY, (uid,))
+    return render_template("auth/account.html", user=user, profile=profile, history=history)
+
+
+@bp.route("/account/name", methods=["POST"])
+@login_required
+def change_name():
+    name = request.form.get("full_name", "").strip()
+    if not name or len(name) > 100:
+        flash("Full name must be between 1 and 100 characters.", "danger")
+    else:
+        execute("UPDATE users SET full_name = %s WHERE user_id = %s AND deleted_at IS NULL",
+                (name, session["user_id"]))
+        session["full_name"] = name
+        flash("Your name has been updated.", "success")
+    return redirect(url_for("auth.account"))
+
+
+@bp.route("/account/password", methods=["POST"])
+@login_required
+def change_password():
+    current = request.form.get("current", "")
+    new = request.form.get("password", "")
+    confirm = request.form.get("confirm", "")
+    row = query("SELECT password_hash FROM users WHERE user_id = %s", (session["user_id"],), one=True)
+    if not check_password_hash(row["password_hash"], current):
+        flash("Your current password is not correct.", "danger")
+    elif len(new) < 8:
+        flash("The new password must be at least 8 characters.", "danger")
+    elif new != confirm:
+        flash("The new passwords do not match.", "danger")
+    else:
+        execute("UPDATE users SET password_hash = %s WHERE user_id = %s",
+                (generate_password_hash(new), session["user_id"]))
+        flash("Your password has been changed.", "success")
+    return redirect(url_for("auth.account"))
+
+
+def _check_can_leave(uid):
+    """Return an error message if the account may not be deactivated or deleted, else None."""
+    if session.get("role") == "admin":
+        return "Administrator accounts cannot be closed from this page."
+    if query(UPCOMING_EVENTS, (uid,), one=True)["n"] > 0:
+        return "You still have upcoming published events. Cancel them first."
+    return None
+
+
+@bp.route("/account/deactivate", methods=["POST"])
+@login_required
+def deactivate():
+    uid = session["user_id"]
+    row = query("SELECT password_hash FROM users WHERE user_id = %s", (uid,), one=True)
+    error = _check_can_leave(uid)
+    if not check_password_hash(row["password_hash"], request.form.get("password", "")):
+        error = "Password is not correct."
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("auth.account"))
+    execute("UPDATE users SET is_active = FALSE WHERE user_id = %s", (uid,))
+    session.clear()
+    flash("Your account has been deactivated. Contact an administrator to re-activate it.", "info")
+    return redirect(url_for("main.index"))
+
+
+@bp.route("/account/delete", methods=["POST"])
+@login_required
+def delete_account():
+    """FR-03: delete the row if nothing refers to it (Q-04), otherwise anonymize it.
+
+    Orders, tickets and past events must stay for the organizers' sales reports,
+    so an account that has them keeps its row with the personal data removed.
+    """
+    uid = session["user_id"]
+    row = query("SELECT password_hash FROM users WHERE user_id = %s", (uid,), one=True)
+    error = _check_can_leave(uid)
+    if not check_password_hash(row["password_hash"], request.form.get("password", "")):
+        error = "Password is not correct."
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("auth.account"))
+
+    with transaction() as cur:
+        cur.execute("SELECT user_id FROM users WHERE user_id = %s FOR UPDATE", (uid,))
+        cur.fetchall()
+        cur.execute(CAN_HARD_DELETE, (uid, uid, uid, uid))
+        if cur.fetchone()["can_hard_delete"]:
+            # applications, profile, follows and favorites go with ON DELETE CASCADE
+            cur.execute("DELETE FROM users WHERE user_id = %s", (uid,))
+        else:
+            cur.execute("DELETE FROM follows WHERE user_id = %s OR organizer_id = %s", (uid, uid))
+            cur.execute("DELETE FROM favorites WHERE user_id = %s", (uid,))
+            cur.execute("DELETE FROM organizer_applications WHERE user_id = %s AND status = 'pending'", (uid,))
+            cur.execute("UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
+                        "WHERE user_id = %s AND status = 'approved'", (uid,))
+            cur.execute(
+                "UPDATE users SET email = CONCAT('deleted-', user_id, '@deleted.invalid'), "
+                "full_name = 'Deleted user', password_hash = %s, role = 'attendee', "
+                "is_active = FALSE, deleted_at = NOW() WHERE user_id = %s",
+                (generate_password_hash(secrets.token_urlsafe(32)), uid))
+    session.clear()
+    flash("Your account has been deleted.", "info")
+    return redirect(url_for("main.index"))
+
+
+# ---------------------------------------------------------------- FR-04 organizer application
+@bp.route("/organizer-apply", methods=["GET", "POST"])
+@login_required
+def organizer_apply():
+    uid = session["user_id"]
+    history = query(APPLICATION_HISTORY, (uid,))
+    pending = next((a for a in history if a["status"] == "pending"), None)
+    last = query("SELECT organization_name, description, website, contact_phone FROM organizer_applications "
+                 "WHERE user_id = %s ORDER BY application_no DESC LIMIT 1", (uid,), one=True)
+    form = dict(last or {"organization_name": "", "description": "", "website": "", "contact_phone": ""})
+    errors = {}
+    can_apply = session.get("role") == "attendee" and pending is None
+
+    if request.method == "POST":
+        if not can_apply:
+            abort(403)
+        form = {k: request.form.get(k, "").strip() for k in
+                ("organization_name", "description", "website", "contact_phone")}
+        if not form["organization_name"] or len(form["organization_name"]) > 100:
+            errors["organization_name"] = "Organization name is required (at most 100 characters)."
+        elif query("SELECT 1 FROM organizer_profiles WHERE organization_name = %s AND user_id <> %s",
+                   (form["organization_name"], uid), one=True):
+            errors["organization_name"] = "Another organizer already uses this name."
+        if form["website"] and not re.match(r"^https?://\S+$", form["website"]):
+            errors["website"] = "Website must start with http:// or https://."
+        if form["contact_phone"] and not re.match(r"^\+?[0-9 ()-]{7,20}$", form["contact_phone"]):
+            errors["contact_phone"] = "Enter a valid phone number."
+        if not errors:
+            try:
+                with transaction() as cur:
+                    # lock the user row so two submissions cannot get the same application_no
+                    cur.execute("SELECT user_id FROM users WHERE user_id = %s AND is_active = TRUE FOR UPDATE",
+                                (uid,))
+                    cur.fetchall()
+                    cur.execute("SELECT COALESCE(MAX(application_no), 0) + 1 AS n "
+                                "FROM organizer_applications WHERE user_id = %s", (uid,))
+                    n = cur.fetchone()["n"]
+                    cur.execute(
+                        "INSERT INTO organizer_applications "
+                        "(user_id, application_no, organization_name, description, website, contact_phone) "
+                        "VALUES (%s, %s, %s, %s, %s, %s)",
+                        (uid, n, form["organization_name"], _clean(form["description"], 65000),
+                         _clean(form["website"], 255), _clean(form["contact_phone"], 20)))
+            except IntegrityError:      # uq_one_pending_application: a second tab was faster
+                flash("You already have a pending application.", "warning")
+            else:
+                flash("Your application has been sent. An administrator will review it.", "success")
+            return redirect(url_for("auth.organizer_apply"))
+
+    return render_template("auth/organizer_apply.html", history=history, pending=pending,
+                           can_apply=can_apply, form=form, errors=errors)
+
+
+# ---------------------------------------------------------------- FR-04, FR-07 admin review
+@bp.route("/applications")
+@role_required("admin")
+def applications():
+    pending = query(  # Q-01
+        "SELECT a.user_id, u.full_name, u.email, a.application_no, a.organization_name, a.description, "
+        "       a.website, a.contact_phone, a.applied_at, "
+        "       TIMESTAMPDIFF(DAY, a.applied_at, NOW()) AS days_waiting, "
+        "       (SELECT COUNT(*) FROM organizer_applications p "
+        "        WHERE p.user_id = a.user_id AND p.status = 'rejected') AS earlier_rejections, "
+        "       (SELECT COUNT(*) FROM orders o WHERE o.user_id = a.user_id AND o.status = 'paid') AS paid_orders "
+        "FROM organizer_applications a JOIN users u ON u.user_id = a.user_id "
+        "WHERE a.status = 'pending' AND u.is_active = TRUE "
+        "ORDER BY a.applied_at, a.user_id")
+    organizers = query(
+        "SELECT op.user_id, op.organization_name, op.approved_at, u.full_name, u.email, "
+        "       (SELECT COUNT(*) FROM events e WHERE e.organizer_id = op.user_id "
+        "        AND e.status = 'published' AND e.start_time > NOW()) AS upcoming_events "
+        "FROM organizer_profiles op JOIN users u ON u.user_id = op.user_id "
+        "WHERE op.status = 'approved' ORDER BY op.organization_name")
+    reviewed = query(
+        "SELECT a.user_id, u.full_name, a.application_no, a.organization_name, a.status, a.reviewed_at, "
+        "       r.full_name AS reviewer "
+        "FROM organizer_applications a JOIN users u ON u.user_id = a.user_id "
+        "JOIN users r ON r.user_id = a.reviewed_by "
+        "WHERE a.status <> 'pending' ORDER BY a.reviewed_at DESC LIMIT 20")
+    return render_template("auth/applications.html", pending=pending, organizers=organizers, reviewed=reviewed)
+
+
+@bp.route("/applications/<int:user_id>/<int:application_no>/<decision>", methods=["POST"])
+@role_required("admin")
+def review_application(user_id, application_no, decision):
+    if decision not in ("approve", "reject"):
+        abort(404)
+    admin_id = session["user_id"]
+    try:
+        with transaction() as cur:
+            # NFR-07: lock the application so two admins cannot review it at the same time
+            cur.execute("SELECT a.status, u.role, u.is_active FROM organizer_applications a "
+                        "JOIN users u ON u.user_id = a.user_id "
+                        "WHERE a.user_id = %s AND a.application_no = %s FOR UPDATE",
+                        (user_id, application_no))
+            app_row = cur.fetchone()
+            if app_row is None or app_row["status"] != "pending":
+                flash("This application has already been reviewed.", "warning")
+                return redirect(url_for("auth.applications"))
+            if user_id == admin_id:
+                abort(403)
+            cur.execute("UPDATE organizer_applications SET status = %s, reviewed_at = NOW(), reviewed_by = %s "
+                        "WHERE user_id = %s AND application_no = %s AND status = 'pending'",
+                        ("approved" if decision == "approve" else "rejected", admin_id, user_id, application_no))
+            if decision == "approve":
+                if not app_row["is_active"] or app_row["role"] != "attendee":
+                    raise ValueError("Only an active attendee can be made an organizer.")
+                # approval after a revocation re-activates the profile, the first approval creates it;
+                # a clash on UNIQUE organization_name raises IntegrityError and rolls everything back
+                cur.execute(APPROVE_UPDATE_PROFILE, (application_no, user_id))
+                cur.execute(APPROVE_INSERT_PROFILE, (user_id, application_no, user_id))
+                cur.execute("UPDATE users SET role = 'organizer' WHERE user_id = %s AND role = 'attendee'",
+                            (user_id,))
+    except IntegrityError:
+        flash("Another organizer already uses this organization name. Reject the application instead.", "danger")
+    except ValueError as e:
+        flash(str(e), "danger")
+    else:
+        flash("Application approved." if decision == "approve" else "Application rejected.", "success")
+    return redirect(url_for("auth.applications"))
+
+
+@bp.route("/organizers/<int:user_id>/revoke", methods=["POST"])
+@role_required("admin")
+def revoke_organizer(user_id):
+    """FR-07: take the organizer role back; the profile is kept as 'revoked' (history)."""
+    with transaction() as cur:
+        cur.execute("SELECT status FROM organizer_profiles WHERE user_id = %s FOR UPDATE", (user_id,))
+        cur.fetchall()
+        cur.execute(
+            "UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
+            "WHERE user_id = %s AND status = 'approved' "
+            "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = %s "
+            "                AND e.status = 'published' AND e.start_time > NOW())",
+            (user_id, user_id))
+        changed = cur.rowcount
+        if changed:
+            cur.execute("UPDATE users SET role = 'attendee' WHERE user_id = %s AND role = 'organizer'", (user_id,))
+    if changed:
+        flash("The organizer role has been revoked.", "success")
+    else:
+        flash("Not revoked: the organizer has upcoming published events or is not an approved organizer.", "danger")
+    return redirect(url_for("auth.applications"))
