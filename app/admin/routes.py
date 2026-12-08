@@ -177,3 +177,212 @@ def category_delete(category_id):
 
 
 # Next: FR-06 venues, FR-07 user administration, FR-08 reporting.
+
+# FR-06: venue management. All mutation checks use current, locking reads.
+class VenueRuleError(Exception):
+    """A business rule prevented a venue change."""
+
+
+def _venue_actor(cur=None):
+    """Recheck the authenticated account; organizers must be approved."""
+    user_id = session.get("user_id")
+    sql = "SELECT user_id, role, is_active, deleted_at FROM users WHERE user_id = %s"
+    if cur is None:
+        actor = query(sql, (user_id,), one=True)
+    else:
+        cur.execute(sql + " FOR UPDATE", (user_id,))
+        actor = cur.fetchone()
+    if not actor or not actor["is_active"] or actor["deleted_at"] is not None or actor["role"] not in ("admin", "organizer"):
+        abort(403)
+    if actor["role"] == "organizer":
+        sql = "SELECT status FROM organizer_profiles WHERE user_id = %s"
+        if cur is None:
+            profile = query(sql, (user_id,), one=True)
+        else:
+            cur.execute(sql + " FOR UPDATE", (user_id,))
+            profile = cur.fetchone()
+        if not profile or profile["status"] != "approved":
+            abort(403)
+    return actor
+
+
+def _venue_owned(venue, actor):
+    if venue is None:
+        abort(404)
+    if actor["role"] != "admin" and venue["created_by"] != actor["user_id"]:
+        abort(403)
+    return venue
+
+
+def _lock_venue(cur, venue_id, actor):
+    cur.execute("SELECT * FROM venues WHERE venue_id = %s FOR UPDATE", (venue_id,))
+    return _venue_owned(cur.fetchone(), actor)
+
+
+def _validate_capacity(cur, venue_id, capacity):
+    """Interim current-capacity rule: check each relevant non-cancelled event.
+
+    Historical/event-date capacities require an agreed schema change. Locking
+    must also be used by the events module when changing quotas or venues.
+    """
+    cur.execute("""SELECT event_id, title, status, (start_time <= NOW()) AS started
+                   FROM events WHERE venue_id = %s AND status IN ('draft', 'published')
+                   AND end_time > NOW() ORDER BY event_id FOR UPDATE""", (venue_id,))
+    events = cur.fetchall()
+    for event in events:
+        if event["status"] == "published" and event["started"]:
+            raise VenueRuleError("Capacity cannot be changed while a published event is in progress.")
+        cur.execute("SELECT quota FROM ticket_types WHERE event_id = %s ORDER BY ticket_type_id FOR UPDATE",
+                    (event["event_id"],))
+        quota = sum(row["quota"] for row in cur.fetchall())
+        if quota > capacity:
+            raise VenueRuleError(f"{event['title']} has a total ticket quota of {quota:,}. Enter a capacity of at least {quota:,} for this event.")
+
+
+@bp.route("/venues")
+@role_required("admin", "organizer")
+def venues():
+    actor = _venue_actor()
+    search = request.args.get("q", "").strip()[:150]
+    status = request.args.get("status", "all")
+    if status not in ("all", "active", "inactive"):
+        status = "all"
+    sort = request.args.get("sort", "name")
+    sorts = {"name": "v.name, v.venue_id", "capacity_desc": "v.capacity DESC, v.venue_id", "capacity_asc": "v.capacity, v.venue_id"}
+    if sort not in sorts:
+        sort = "name"
+    scope = "1 = 1" if actor["role"] == "admin" else "v.created_by = %s"
+    base_params = () if actor["role"] == "admin" else (actor["user_id"],)
+    conditions = [scope]
+    params = list(base_params)
+    if search:
+        conditions.append("(LOCATE(%s, v.name) > 0 OR LOCATE(%s, v.city) > 0 OR LOCATE(%s, v.address) > 0)")
+        params.extend((search, search, search))
+    if status != "all":
+        conditions.append("v.is_active = %s")
+        params.append(status == "active")
+    where = " AND ".join(conditions)
+    total = query("SELECT COUNT(*) AS n FROM venues v WHERE " + where, tuple(params), one=True)["n"]
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(max(1, request.args.get("page", 1, type=int)), pages)
+    rows = query("""SELECT v.*, u.full_name AS creator,
+                   (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.venue_id) AS event_count,
+                   (SELECT COUNT(*) FROM events e WHERE e.venue_id = v.venue_id AND e.status = 'published' AND e.end_time > NOW()) AS live_count
+                   FROM venues v JOIN users u ON u.user_id = v.created_by WHERE """ + where +
+                 " ORDER BY " + sorts[sort] + " LIMIT %s OFFSET %s", tuple(params) + (PAGE_SIZE, (page - 1) * PAGE_SIZE))
+    counts = query("SELECT COUNT(*) AS total, COALESCE(SUM(v.is_active = TRUE), 0) AS active, COALESCE(SUM(v.capacity), 0) AS capacity FROM venues v WHERE " + scope, base_params, one=True)
+    return render_template("admin/venues.html", rows=rows, search=search, status=status, sort=sort,
+                           page=page, pages=pages, total=total, counts=counts)
+
+
+def _venue_form(venue_id=None):
+    actor = _venue_actor()
+    existing = None
+    if venue_id is not None:
+        existing = _venue_owned(query("SELECT * FROM venues WHERE venue_id = %s", (venue_id,), one=True), actor)
+    limits = {"name": 150, "address": 255, "city": 100}
+    form = {key: existing[key] if existing else "" for key in (*limits, "capacity")}
+    errors = {}
+    if request.method == "POST":
+        form = {key: request.form.get(key, "").strip() for key in (*limits, "capacity")}
+        for key, limit in limits.items():
+            if not form[key] or len(form[key]) > limit:
+                errors[key] = f"Enter {key} between 1 and {limit} characters."
+        try:
+            capacity = int(form["capacity"])
+            if not 1 <= capacity <= 2147483647:
+                raise ValueError
+        except ValueError:
+            errors["capacity"] = "Enter a whole number between 1 and 2,147,483,647."
+        if not errors:
+            try:
+                with transaction() as cur:
+                    actor = _venue_actor(cur)
+                    if venue_id is None:
+                        cur.execute("INSERT INTO venues (name, address, city, capacity, created_by) VALUES (%s, %s, %s, %s, %s)",
+                                    (form["name"], form["address"], form["city"], capacity, actor["user_id"]))
+                    else:
+                        locked = _lock_venue(cur, venue_id, actor)
+                        if capacity != locked["capacity"]:
+                            _validate_capacity(cur, venue_id, capacity)
+                        cur.execute("UPDATE venues SET name = %s, address = %s, city = %s, capacity = %s WHERE venue_id = %s",
+                                    (form["name"], form["address"], form["city"], capacity, venue_id))
+            except VenueRuleError as exc:
+                errors["capacity"] = str(exc)
+            except Error:
+                errors["general"] = "Could not save this venue. Please try again."
+            else:
+                flash("Venue created." if venue_id is None else "Venue updated.", "success")
+                return redirect(url_for("admin.venues"))
+    return render_template("admin/venue_form.html", form=form, errors=errors, venue_id=venue_id), (400 if errors else 200)
+
+
+@bp.route("/venues/new", methods=["GET", "POST"])
+@role_required("admin", "organizer")
+def venue_create():
+    return _venue_form()
+
+
+@bp.route("/venues/<int:venue_id>/edit", methods=["GET", "POST"])
+@role_required("admin", "organizer")
+def venue_edit(venue_id):
+    return _venue_form(venue_id)
+
+
+@bp.route("/venues/<int:venue_id>/status", methods=["POST"])
+@role_required("admin", "organizer")
+def venue_status(venue_id):
+    target = request.form.get("active")
+    if target not in ("0", "1"):
+        abort(400)
+    try:
+        with transaction() as cur:
+            actor = _venue_actor(cur)
+            _lock_venue(cur, venue_id, actor)
+            if target == "0":
+                cur.execute("""SELECT event_id FROM events WHERE venue_id = %s AND status = 'published'
+                               AND end_time > NOW() LIMIT 1 FOR UPDATE""", (venue_id,))
+                if cur.fetchone() is not None:
+                    raise VenueRuleError("This venue hosts an upcoming or ongoing published event and cannot be deactivated.")
+            cur.execute("UPDATE venues SET is_active = %s WHERE venue_id = %s", (int(target), venue_id))
+    except VenueRuleError as exc:
+        flash(str(exc), "warning")
+    except Error:
+        flash("Could not change venue status. Please try again.", "danger")
+    else:
+        flash("Venue activated." if target == "1" else "Venue deactivated.", "success")
+    return redirect(url_for("admin.venues"))
+
+
+@bp.route("/venues/<int:venue_id>/delete", methods=["POST"])
+@role_required("admin", "organizer")
+def venue_delete(venue_id):
+    try:
+        with transaction() as cur:
+            actor = _venue_actor(cur)
+            _lock_venue(cur, venue_id, actor)
+            cur.execute("SELECT event_id FROM events WHERE venue_id = %s LIMIT 1 FOR UPDATE", (venue_id,))
+            if cur.fetchone() is not None:
+                raise VenueRuleError("This venue is referenced by events and cannot be deleted.")
+            cur.execute("DELETE FROM venues WHERE venue_id = %s", (venue_id,))
+    except VenueRuleError as exc:
+        flash(str(exc), "warning")
+    except IntegrityError:
+        flash("This venue is referenced and cannot be deleted.", "warning")
+    except Error:
+        flash("Could not delete this venue. Please try again.", "danger")
+    else:
+        flash("Venue deleted.", "success")
+    return redirect(url_for("admin.venues"))
+
+
+@bp.route("/venues/<int:venue_id>")
+def venue_detail(venue_id):
+    venue = query("SELECT venue_id, name, address, city, capacity, is_active FROM venues WHERE venue_id = %s", (venue_id,), one=True)
+    if venue is None:
+        abort(404)
+    upcoming = query("""SELECT e.title, e.start_time, e.end_time, c.name AS category
+                      FROM events e JOIN event_categories c ON c.category_id = e.category_id
+                      WHERE e.venue_id = %s AND e.status = 'published' AND e.start_time >= NOW()
+                      ORDER BY e.start_time, e.event_id""", (venue_id,))
+    return render_template("admin/venue_detail.html", venue=venue, upcoming=upcoming)
