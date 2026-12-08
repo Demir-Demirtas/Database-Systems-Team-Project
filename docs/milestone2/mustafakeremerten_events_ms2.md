@@ -97,7 +97,7 @@ erDiagram
 
 My module has no 1:1 relationship. The one 1:1 relationship of the project (users and organizer_profiles) belongs to Demir.
 
-Two rules cannot be written as a constraint in one table and are checked in the application: the sales period of a ticket type must end by the event start, and the total quota of an event must not be above the venue capacity (the operation is refused and a warning message is shown).
+Two rules cannot be written as a constraint in one table and are checked in the application: the sales period of a ticket type must end by the event start, and the total quota of an event must not be above the venue's capacity on the event's date (venue_capacities) (the operation is refused and a warning message is shown).
 
 ## 4. Mapping to relational tables
 
@@ -167,7 +167,7 @@ I loaded this data on MySQL 8 and checked the counts, the status mix, that no dr
 | Publish event (U) | Owner | UPDATE status to 'published' only for a future draft that has at least one ticket type, an active venue and category, and an approved, active organizer (EXISTS subqueries). |
 | Cancel event (U) | Owner | One transaction: set an own, published, upcoming event to 'cancelled', then set its paid orders to 'cancelled' only if that event was cancelled by this organizer. If either fails, both are rolled back. |
 | Delete event (D) | Owner | DELETE only when no ticket exists. Ticket types go with it by CASCADE. If tickets exist, the foreign key refuses and the user is asked to cancel instead. |
-| Add, edit, remove ticket type (C, U, D) | Owner | INSERT for an upcoming, non-cancelled event of the organizer, only if the sales period ends by the event start and the total quota stays within the venue capacity (checked again on every quota change). UPDATE and DELETE only when no ticket exists for the type, and a published event keeps at least one type. Duplicate names, bad prices and bad dates are rejected by the constraints. |
+| Add, edit, remove ticket type (C, U, D) | Owner | INSERT for an upcoming, non-cancelled event of the organizer, only if the sales period ends by the event start and the total quota stays within the venue's capacity on the event's date (checked again on every quota change, with the venue row locked). UPDATE and DELETE only when no ticket exists for the type, and a published event keeps at least one type. Duplicate names, bad prices and bad dates are rejected by the constraints. |
 | List my events (R) | Organizer | SELECT with counts of ticket types and sold tickets, 20 per page (keyset paging, newest first). |
 | Search events (R) | Anyone | Parameterized SELECT with optional filters on published events of approved, active organizers, 20 per page with keyset paging. The keyword is cleaned first (search operators and words under 3 letters removed). |
 | Event page (R) | Anyone | One SELECT for the event, one aggregate for the ticket types and remaining seats. Drafts can only be opened by their organizer; cancelled events and events of suspended organizers are shown as not on sale. |

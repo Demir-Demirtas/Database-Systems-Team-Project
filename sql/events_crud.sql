@@ -23,34 +23,47 @@ SET @eid = IF(@rows = 1, LAST_INSERT_ID(), NULL);
 
 -- C  Add ticket types (FR-11)
 -- Inserted only for an own, upcoming, not cancelled event; the sales period must end by the event
--- start and the event's total quota must stay within the venue capacity (0 rows = refused).
+-- start and the event's total quota must stay within the venue's capacity on the event's date
+-- (latest venue_capacities row with valid_from <= start_time; 0 rows = refused).
+-- The venue row is locked first (same order as venue management: venue, then event, then types),
+-- so a capacity change and a new ticket type cannot pass their checks at the same time.
 SET @tt_name = 'Standard', @tt_price = 200.00, @tt_quota = 40;
 SET @sales_start = '2027-09-20 00:00:00', @sales_end = '2027-11-06 20:00:00';
+START TRANSACTION;
+SELECT venue_id INTO @venue FROM events WHERE event_id = @eid;
+SELECT venue_id INTO @locked FROM venues WHERE venue_id = @venue FOR UPDATE;
 INSERT INTO ticket_types (event_id, name, price, quota, sales_start, sales_end)
 SELECT e.event_id, @tt_name, @tt_price, @tt_quota, @sales_start, @sales_end
 FROM events e
-JOIN venues v ON v.venue_id = e.venue_id
 WHERE e.event_id = @eid AND e.organizer_id = @organizer
   AND e.status IN ('draft', 'published') AND e.start_time > NOW()
   AND @sales_end <= e.start_time
   AND (SELECT COALESCE(SUM(tt.quota), 0) FROM ticket_types tt WHERE tt.event_id = e.event_id)
-      + @tt_quota <= v.capacity;
+      + @tt_quota <= (SELECT vc.capacity FROM venue_capacities vc
+         WHERE vc.venue_id = e.venue_id AND vc.valid_from <= e.start_time
+         ORDER BY vc.valid_from DESC LIMIT 1);
 SET @rows = ROW_COUNT();
 SET @tt_id = IF(@rows = 1, LAST_INSERT_ID(), NULL);
+COMMIT;
 SELECT @rows AS ticket_type_rows_inserted;
 
 SET @tt_name = 'Student', @tt_price = 120.00, @tt_quota = 20;
+START TRANSACTION;
+SELECT venue_id INTO @venue FROM events WHERE event_id = @eid;
+SELECT venue_id INTO @locked FROM venues WHERE venue_id = @venue FOR UPDATE;
 INSERT INTO ticket_types (event_id, name, price, quota, sales_start, sales_end)
 SELECT e.event_id, @tt_name, @tt_price, @tt_quota, @sales_start, @sales_end
 FROM events e
-JOIN venues v ON v.venue_id = e.venue_id
 WHERE e.event_id = @eid AND e.organizer_id = @organizer
   AND e.status IN ('draft', 'published') AND e.start_time > NOW()
   AND @sales_end <= e.start_time
   AND (SELECT COALESCE(SUM(tt.quota), 0) FROM ticket_types tt WHERE tt.event_id = e.event_id)
-      + @tt_quota <= v.capacity;
+      + @tt_quota <= (SELECT vc.capacity FROM venue_capacities vc
+         WHERE vc.venue_id = e.venue_id AND vc.valid_from <= e.start_time
+         ORDER BY vc.valid_from DESC LIMIT 1);
 SET @rows = ROW_COUNT();
 SET @tt_id2 = IF(@rows = 1, LAST_INSERT_ID(), NULL);
+COMMIT;
 
 -- R  My events with ticket types, tickets sold and "can be deleted" (Q-12)
 SELECT e.event_id, e.title, e.start_time, e.status,
@@ -74,18 +87,24 @@ WHERE event_id = @eid AND organizer_id = @organizer AND status IN ('draft', 'pub
 SELECT ROW_COUNT() AS event_rows_updated;               -- 0 = not the owner or cancelled
 
 -- U  Edit a ticket type (FR-11): only while no ticket of the type has been sold
--- The capacity is checked again with the new quota (the other types of the event + this one).
+-- The capacity on the event's date is checked again with the new quota (the other types of the
+-- event + this one), with the venue row locked first.
 SET @new_quota = 30;
+START TRANSACTION;
+SELECT venue_id INTO @venue FROM events WHERE event_id = @eid;
+SELECT venue_id INTO @locked FROM venues WHERE venue_id = @venue FOR UPDATE;
 UPDATE ticket_types tt
 JOIN events e ON e.event_id = tt.event_id
-JOIN venues v ON v.venue_id = e.venue_id
 JOIN (SELECT event_id, SUM(quota) AS total_quota FROM ticket_types GROUP BY event_id) s
      ON s.event_id = tt.event_id
 SET tt.price = 220.00, tt.quota = @new_quota
 WHERE tt.ticket_type_id = @tt_id AND e.organizer_id = @organizer
   AND e.status IN ('draft', 'published') AND e.start_time > NOW()
   AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.ticket_type_id = tt.ticket_type_id)
-  AND s.total_quota - tt.quota + @new_quota <= v.capacity;
+  AND s.total_quota - tt.quota + @new_quota <= (SELECT vc.capacity FROM venue_capacities vc
+         WHERE vc.venue_id = e.venue_id AND vc.valid_from <= e.start_time
+         ORDER BY vc.valid_from DESC LIMIT 1);
+COMMIT;
 
 -- U  Publish the draft (FR-09): future draft of an approved, active organizer with at least
 --    one ticket type, at an active venue and in an active category
