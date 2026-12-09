@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% from "social/_macros.html" import favorite_button, event_title, organizer_link, pager, social_tabs with context %}
+{% block title %}My feed{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">My feed</h1>
+{{ social_tabs('social.feed') }}
+
+<section class="mb-4" aria-labelledby="feed-followed">
+  <h2 id="feed-followed" class="h5">Upcoming events from organizers you follow</h2>
+  {% if events %}
+    <ul class="list-group">
+      {% for e in events %}
+        <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div class="min-w-0">
+            {{ event_title(e) }}
+            <div class="small text-body-secondary">
+              {{ e.start_time|social_dt }} · {{ e.venue }}, {{ e.city }} · {{ e.category }} · {{ organizer_link(e) }}
+            </div>
+          </div>
+          {{ favorite_button(e.event_id, e.event_id in saved) }}
+        </li>
+      {% endfor %}
+    </ul>
+    {{ pager('social.feed', page, has_next) }}
+  {% elif page == 1 %}
+    <div class="alert alert-light border">
+      {% if counts.following %}
+        The organizers you follow have no upcoming events right now.
+      {% else %}
+        You do not follow any organizers yet.
+      {% endif %}
+      <a href="{{ url_for('social.following') }}">Find organizers to follow</a>.
+    </div>
+  {% else %}
+    <p class="text-body-secondary">No more events. <a href="{{ url_for('social.feed') }}">Back to the first page</a></p>
+  {% endif %}
+</section>
+
+{% if page == 1 %}
+<section aria-labelledby="feed-recommended">
+  <h2 id="feed-recommended" class="h5">Recommended for you</h2>
+  <p class="small text-body-secondary">Upcoming events in the categories of your saved events, from organizers you do not follow yet.</p>
+  {% if recommendations %}
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-3">
+      {% for e in recommendations %}
+        <div class="col">
+          <div class="card h-100">
+            <div class="card-body">
+              <span class="badge text-bg-light border mb-2">{{ e.category }}</span>
+              <h3 class="h6 card-title">{{ event_title(e) }}</h3>
+              <p class="card-text small text-body-secondary mb-0">
+                {{ e.start_time|social_dt }}<br>{{ e.venue }}, {{ e.city }}<br>{{ organizer_link(e) }}
+              </p>
+            </div>
+            <div class="card-footer bg-transparent border-0 pt-0">{{ favorite_button(e.event_id, false) }}</div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  {% elif counts.saved %}
+    <p class="text-body-secondary">No new events in your favorite categories right now.</p>
+  {% else %}
+    <p class="text-body-secondary">Save a few events and we will recommend similar ones here.
+      <a href="{{ url_for('events.index') }}">Browse events</a></p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

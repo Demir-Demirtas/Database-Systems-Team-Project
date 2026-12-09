@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "social/_macros.html" import favorite_button, event_title, organizer_link, pager, social_tabs with context %}
+{% block title %}Saved events{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Saved events</h1>
+{{ social_tabs('social.favorites') }}
+
+{% if rows %}
+  <ul class="list-group">
+    {% for e in rows %}
+      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="min-w-0">
+          {{ event_title(e) }}
+          {% if e.status == 'cancelled' %}<span class="badge text-bg-danger ms-1">Cancelled</span>
+          {% elif e.is_past %}<span class="badge text-bg-secondary ms-1">Past</span>{% endif %}
+          {% if not e.organizer_available %}<span class="badge text-bg-warning ms-1" title="The organizer is currently not active">Organizer unavailable</span>{% endif %}
+          <div class="small text-body-secondary">
+            {{ e.start_time|social_dt }} · {{ e.venue }}, {{ e.city }} ·
+            {% if e.organizer_available %}{{ organizer_link(e) }}{% else %}{{ e.organization_name }}{% endif %}
+            · saved {{ e.saved_at|social_dt('%d %b %Y') }}
+          </div>
+        </div>
+        {{ favorite_button(e.event_id, true) }}
+      </li>
+    {% endfor %}
+  </ul>
+  {{ pager('social.favorites', page, has_next) }}
+{% elif page == 1 %}
+  <div class="alert alert-light border">You have not saved any events yet. <a href="{{ url_for('events.index') }}">Browse events</a> and press “Save” on the ones you like.</div>
+{% else %}
+  <p class="text-body-secondary">No more saved events. <a href="{{ url_for('social.favorites') }}">Back to the first page</a></p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "social/_macros.html" import follow_button, pager, social_tabs with context %}
+{% block title %}Following{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Organizers you follow</h1>
+{{ social_tabs('social.following') }}
+
+{% if rows %}
+  <ul class="list-group">
+    {% for o in rows %}
+      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+          {% if o.organizer_available %}
+            <a class="fw-semibold" href="{{ url_for('social.organizer', organizer_id=o.organizer_id) }}">{{ o.organization_name }}</a>
+          {% else %}
+            <span class="fw-semibold">{{ o.organization_name }}</span>
+            <span class="badge text-bg-warning ms-1">Currently unavailable</span>
+          {% endif %}
+          <div class="small text-body-secondary">
+            {{ o.upcoming_events }} upcoming event{{ '' if o.upcoming_events == 1 else 's' }} · following since {{ o.followed_at|social_dt('%d %b %Y') }}
+          </div>
+        </div>
+        {{ follow_button(o.organizer_id, true) }}
+      </li>
+    {% endfor %}
+  </ul>
+  {{ pager('social.following', page, has_next) }}
+{% elif page == 1 %}
+  <div class="alert alert-light border">You do not follow any organizers yet. Follow one below to see their events in your feed.</div>
+{% else %}
+  <p class="text-body-secondary">No more organizers. <a href="{{ url_for('social.following') }}">Back to the first page</a></p>
+{% endif %}
+
+{% if suggestions %}
+  <h2 class="h5 mt-4">Organizers you may like</h2>
+  <ul class="list-group">
+    {% for o in suggestions %}
+      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+          <a class="fw-semibold" href="{{ url_for('social.organizer', organizer_id=o.organizer_id) }}">{{ o.organization_name }}</a>
+          <div class="small text-body-secondary">{{ o.followers }} follower{{ '' if o.followers == 1 else 's' }} · {{ o.upcoming_events }} upcoming event{{ '' if o.upcoming_events == 1 else 's' }}</div>
+        </div>
+        {{ follow_button(o.organizer_id, false) }}
+      </li>
+    {% endfor %}
+  </ul>
+{% endif %}
+{% endblock %}
