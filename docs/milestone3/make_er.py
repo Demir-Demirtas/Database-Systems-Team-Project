@@ -17,8 +17,10 @@ ENTITIES = {
                               ("status", "VARCHAR(20)", ""), ("applied_at", "DATETIME", ""),
                               ("reviewed_at", "DATETIME", ""), ("reviewed_by", "INT", "FK")],
     "Venue": [("venue_id", "INT", "PK"), ("name", "VARCHAR(150)", ""), ("address", "VARCHAR(255)", ""),
-              ("city", "VARCHAR(100)", ""), ("capacity", "INT", ""), ("created_by", "INT", "FK"),
+              ("city", "VARCHAR(100)", ""), ("created_by", "INT", "FK"),
               ("is_active", "BOOLEAN", "")],
+    "Venue Capacity": [("venue_id", "INT", "PK, FK"), ("valid_from", "DATETIME", "PK (partial key)"),
+                       ("capacity", "INT", "")],
     "Event Category": [("category_id", "INT", "PK"), ("name", "VARCHAR(100)", "UK"), ("description", "TEXT", ""),
                        ("is_active", "BOOLEAN", "")],
     "Event": [("event_id", "INT", "PK"), ("organizer_id", "INT", "FK"), ("venue_id", "INT", "FK"),
@@ -52,6 +54,7 @@ RELS = [
     ("User", "Venue", "creates (1:N)", ONE, ZERO_MANY),
     ("Organizer Profile", "Event", "organizes (1:N)", ONE, ZERO_MANY),
     ("Venue", "Event", "hosts (1:N)", ONE, ZERO_MANY),
+    ("Venue", "Venue Capacity", "has (1:N)\nidentifying", ONE, MANY),
     ("Event Category", "Event", "classifies (1:N)", ONE, ZERO_MANY),
     ("User", "Favorite", "saves (1:N)", ONE, ZERO_MANY),
     ("Favorite", "Event", "is saved in (1:N)", ZERO_MANY, ONE),   # drawn right-to-left so Favorite sits left of Event
@@ -74,7 +77,7 @@ def node_id(name):
     return name.replace(" ", "_")
 
 
-WEAK = {"Organizer Application"}
+WEAK = {"Organizer Application", "Venue Capacity"}
 
 
 def html_table(name, attrs):
@@ -109,8 +112,8 @@ def build():
     for name, attrs in ENTITIES.items():
         out.append(f'  {node_id(name)} [label={html_table(name, attrs)}];')
     # layout hints: three tiers
-    out.append('  { rank=same; Organizer_Application; Organizer_Profile; Follow; Venue; Event_Category; }')
-    out.append('  Organizer_Profile -> Follow -> Organizer_Application -> Venue -> Event_Category [style=invis, dir=none, weight=10];')
+    out.append('  { rank=same; Organizer_Application; Organizer_Profile; Follow; Venue; Venue_Capacity; Event_Category; }')
+    out.append('  Organizer_Profile -> Follow -> Organizer_Application -> Venue -> Venue_Capacity -> Event_Category [style=invis, dir=none, weight=10];')
     out.append('  { rank=same; Favorite; Event; Order; }')
     out.append('  Favorite -> Event -> Order [style=invis, dir=none, weight=10];')
     out.append('  { rank=same; Ticket_Type; Ticket; }')
