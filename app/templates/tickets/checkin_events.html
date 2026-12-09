@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "tickets/_macros.html" import checkin_badge, pager with context %}
+{% block title %}Check-in{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Check-in</h1>
+<p class="text-body-secondary">Choose one of your published events. Check-in is open from 3 hours before the start until the end.</p>
+
+{% if events %}
+  <div class="list-group">
+    {% for e in events %}
+      <a class="list-group-item list-group-item-action d-flex flex-wrap justify-content-between align-items-center gap-2"
+         href="{{ url_for('tickets.checkin', event_id=e.event_id) }}">
+        <div class="min-w-0">
+          <div class="fw-semibold">{{ e.title }} {{ checkin_badge(e.checkin_state) }}</div>
+          <div class="small text-body-secondary">{{ e.start_time|tickets_dt }} · {{ e.venue }}, {{ e.city }}</div>
+        </div>
+        <span class="small text-body-secondary">{{ e.checked_in }} / {{ e.sold }} checked in</span>
+      </a>
+    {% endfor %}
+  </div>
+  {{ pager('tickets.checkin_events', page, has_next) }}
+{% else %}
+  <div class="alert alert-light border">You have no published events yet.</div>
+{% endif %}
+{% endblock %}

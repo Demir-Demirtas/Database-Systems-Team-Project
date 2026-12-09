@@ -1,6 +1,39 @@
 {% extends "base.html" %}
-{% block title %}Ticketing{% endblock %}
+{% from "tickets/_macros.html" import order_badge, event_link, pager with context %}
+{% block title %}My tickets{% endblock %}
 {% block content %}
-<h1 class="h3 mb-3">Ticketing</h1>
-<p class="text-body-secondary">This module is under construction (Salih Yiğit Dönmez).</p>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">My tickets</h1>
+  {% if session.role == 'organizer' %}
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('tickets.checkin_events') }}">Check in tickets for my events</a>
+  {% endif %}
+</div>
+
+{% if orders %}
+  <div class="list-group">
+    {% for o in orders %}
+      {% if loop.first or loop.previtem.upcoming != o.upcoming %}
+        <div class="list-group-item bg-body-tertiary small fw-semibold">{{ 'Upcoming events' if o.upcoming else 'Past events' }}</div>
+      {% endif %}
+      <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="min-w-0">
+          <div class="fw-semibold">{{ event_link(o.event_id, o.title) }} {{ order_badge(o) }}</div>
+          <div class="small text-body-secondary">
+            {{ o.start_time|tickets_dt }} · {{ o.venue }}, {{ o.city }}
+          </div>
+          <div class="small text-body-secondary">
+            Order #{{ o.order_id }} · {{ o.ticket_count }} ticket{{ 's' if o.ticket_count != 1 }} ·
+            {{ o.total_amount|tickets_money }} · bought {{ o.created_at|tickets_dt('%d %b %Y') }}
+          </div>
+        </div>
+        <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('tickets.order', order_id=o.order_id) }}">View tickets</a>
+      </div>
+    {% endfor %}
+  </div>
+  {{ pager('tickets.index', page, has_next) }}
+{% elif page == 1 %}
+  <div class="alert alert-light border">You have no tickets yet. <a href="{{ url_for('events.index') }}">Browse events</a> to buy some.</div>
+{% else %}
+  <p class="text-body-secondary">No more orders. <a href="{{ url_for('tickets.index') }}">Back to the first page</a></p>
+{% endif %}
 {% endblock %}

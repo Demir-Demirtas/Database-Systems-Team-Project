@@ -1,0 +1,33 @@
+{# Small pieces used by the ticket pages (owner: Salih Yiğit Dönmez). #}
+
+{% macro order_badge(o) -%}
+  {% if o.status == 'cancelled' %}<span class="badge text-bg-danger">Cancelled</span>
+  {% elif o.event_status == 'cancelled' %}<span class="badge text-bg-danger">Event cancelled</span>
+  {% elif o.upcoming %}<span class="badge text-bg-success">Upcoming</span>
+  {% else %}<span class="badge text-bg-secondary">Past</span>{% endif %}
+{%- endmacro %}
+
+{% macro event_link(event_id, title) -%}
+  {% set url = tickets_event_url(event_id) %}
+  {% if url %}<a href="{{ url }}">{{ title }}</a>{% else %}{{ title }}{% endif %}
+{%- endmacro %}
+
+{% macro checkin_badge(state) -%}
+  {% if state == 'open' %}<span class="badge text-bg-success">Check-in open</span>
+  {% elif state == 'not_open' %}<span class="badge text-bg-secondary">Check-in not open yet</span>
+  {% else %}<span class="badge text-bg-light border text-body">Event ended</span>{% endif %}
+{%- endmacro %}
+
+{% macro pager(endpoint, page, has_next) -%}
+  {% if page > 1 or has_next %}
+    <nav class="mt-3" aria-label="Pages">
+      <ul class="pagination pagination-sm">
+        <li class="page-item {{ 'disabled' if page == 1 }}">
+          <a class="page-link" href="{{ url_for(endpoint, page=page - 1, **kwargs) }}">Previous</a></li>
+        <li class="page-item active" aria-current="page"><span class="page-link">{{ page }}</span></li>
+        <li class="page-item {{ 'disabled' if not has_next }}">
+          <a class="page-link" href="{{ url_for(endpoint, page=page + 1, **kwargs) }}">Next</a></li>
+      </ul>
+    </nav>
+  {% endif %}
+{%- endmacro %}
