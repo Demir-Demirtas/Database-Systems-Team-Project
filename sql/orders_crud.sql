@@ -8,24 +8,41 @@
 USE data_menders;
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-SET @buyer = 2;
+SET @buyer = 2;               -- an active attendee
 SET @pay   = 'credit_card';
 
--- Find a ticket type that can be bought now: published event that has not
--- started, sales period open, at least 3 seats left (the demo buys 2 + 1).
+-- Find a ticket type that can be bought now: published event that starts in
+-- more than 3 hours (so check-in is not open yet), sales period open, at least
+-- 3 seats left (the demo buys 2 + 1).
 SET @tt = NULL;
 SELECT tt.ticket_type_id, tt.event_id, e.organizer_id
 INTO @tt, @event_id, @organizer
 FROM ticket_types tt
 JOIN events e ON e.event_id = tt.event_id
-WHERE e.status = 'published' AND e.start_time > NOW()
+WHERE e.status = 'published' AND e.start_time > NOW() + INTERVAL 3 HOUR
   AND NOW() BETWEEN tt.sales_start AND tt.sales_end
   AND tt.quota - (SELECT COUNT(*) FROM tickets t
                   JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                   WHERE t.ticket_type_id = tt.ticket_type_id) >= 3
 ORDER BY tt.ticket_type_id
 LIMIT 1;
-SELECT @tt AS ticket_type_id, @event_id AS event_id, @organizer AS organizer_id;
+
+-- A second type of the same event (for an order with two types) and a type of
+-- another event (to show that one order cannot mix events).
+SET @tt2 = (SELECT tt.ticket_type_id FROM ticket_types tt
+            WHERE tt.event_id = @event_id AND tt.ticket_type_id <> @tt
+              AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+              AND tt.quota - (SELECT COUNT(*) FROM tickets t
+                              JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                              WHERE t.ticket_type_id = tt.ticket_type_id) >= 1
+            ORDER BY tt.ticket_type_id LIMIT 1);
+SET @tt_other = (SELECT tt.ticket_type_id FROM ticket_types tt
+                 JOIN events e ON e.event_id = tt.event_id
+                 WHERE tt.event_id <> @event_id AND e.status = 'published' AND e.start_time > NOW()
+                   AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+                 ORDER BY tt.ticket_type_id LIMIT 1);
+SELECT @tt AS ticket_type_id, @tt2 AS second_type, @tt_other AS other_event_type,
+       @event_id AS event_id, @organizer AS organizer_id;
 
 -- Remaining seats before buying
 SELECT tt.ticket_type_id, tt.name, tt.quota, tt.quota - COUNT(o.order_id) AS remaining
@@ -41,6 +58,11 @@ GROUP BY tt.ticket_type_id, tt.name, tt.quota;
 -- Everything happens in one transaction. FOR UPDATE locks the ticket type,
 -- so if two people buy at the same time the second one waits and then sees
 -- the updated count. This is how we avoid selling more than the quota.
+-- The purchase is accepted only if:
+--   the buyer is an active attendee, 1 to 10 tickets are asked for,
+--   the event is published and has not started, its organizer is still
+--   approved and active, the sales period is open, there are enough seats,
+--   and 'free' is used only when the total is 0.
 -- In the app the codes are random (Python secrets); here they are fixed.
 SET @qty = 2;
 START TRANSACTION;
@@ -48,12 +70,18 @@ SELECT ticket_type_id FROM ticket_types WHERE ticket_type_id = @tt FOR UPDATE;
 
 SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
               AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+              AND op.status = 'approved' AND org.is_active = TRUE
               AND tt.quota - (SELECT COUNT(*) FROM tickets t
                               JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                               WHERE t.ticket_type_id = tt.ticket_type_id) >= @qty
+              AND (@pay = 'free') = (tt.price = 0)
            FROM ticket_types tt
-           JOIN events e ON e.event_id = tt.event_id
-           WHERE tt.ticket_type_id = @tt);
+           JOIN events e              ON e.event_id = tt.event_id
+           JOIN organizer_profiles op ON op.user_id = e.organizer_id
+           JOIN users org             ON org.user_id = e.organizer_id
+           WHERE tt.ticket_type_id = @tt)
+      AND @qty BETWEEN 1 AND 10
+      AND (SELECT role = 'attendee' AND is_active = TRUE FROM users WHERE user_id = @buyer);
 
 INSERT INTO orders (user_id, payment_method)
 SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
@@ -121,40 +149,126 @@ WHERE tt.ticket_type_id = @tt
 GROUP BY tt.ticket_type_id, tt.name, tt.quota;
 
 -- ---------------------------------------------------------------------
--- C  Second order with 1 ticket, for the check-in demo
+-- C  One order with two ticket types of the same event (FR-13)
 -- ---------------------------------------------------------------------
-SET @qty = 1;
+-- 1 ticket of each type. Both types are locked in id order, so two buyers
+-- always lock in the same order and cannot block each other (no deadlock).
+-- Every type must exist and belong to this event (one order = one event),
+-- and every type must pass the same checks as above.
 START TRANSACTION;
-SELECT ticket_type_id FROM ticket_types WHERE ticket_type_id = @tt FOR UPDATE;
-SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
-              AND NOW() BETWEEN tt.sales_start AND tt.sales_end
-              AND tt.quota - (SELECT COUNT(*) FROM tickets t
-                              JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
-                              WHERE t.ticket_type_id = tt.ticket_type_id) >= @qty
+SELECT ticket_type_id FROM ticket_types
+WHERE ticket_type_id IN (@tt, @tt2) ORDER BY ticket_type_id FOR UPDATE;
+
+SET @ok = (SELECT COUNT(*) = 1 + (@tt2 IS NOT NULL)
+              AND MIN(tt.event_id = @event_id
+                      AND e.status = 'published' AND e.start_time > NOW()
+                      AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+                      AND op.status = 'approved' AND org.is_active = TRUE
+                      AND tt.quota - (SELECT COUNT(*) FROM tickets t
+                                      JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                                      WHERE t.ticket_type_id = tt.ticket_type_id) >= 1)
+              AND (@pay = 'free') = (SUM(tt.price) = 0)
            FROM ticket_types tt
-           JOIN events e ON e.event_id = tt.event_id
-           WHERE tt.ticket_type_id = @tt);
+           JOIN events e              ON e.event_id = tt.event_id
+           JOIN organizer_profiles op ON op.user_id = e.organizer_id
+           JOIN users org             ON org.user_id = e.organizer_id
+           WHERE tt.ticket_type_id IN (@tt, @tt2))
+      AND (SELECT role = 'attendee' AND is_active = TRUE FROM users WHERE user_id = @buyer);
+
 INSERT INTO orders (user_id, payment_method)
 SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
 SET @order_b = IF(ROW_COUNT() = 1, LAST_INSERT_ID(), NULL);
+
 INSERT INTO tickets (order_id, ticket_type_id, ticket_code)
-SELECT @order_b, @tt, 'DEMQCRUDAAA4' FROM DUAL WHERE @order_b IS NOT NULL;
+SELECT @order_b, r.type_id, r.code
+FROM (SELECT @tt AS type_id, 'DEMQCRUDAAA4' AS code UNION ALL SELECT @tt2, 'DEMQCRUDAAA5') r
+WHERE @order_b IS NOT NULL AND r.type_id IS NOT NULL;
 COMMIT;
+
+SELECT t.ticket_code, tt.name AS ticket_type, tt.price
+FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+WHERE t.order_id = @order_b ORDER BY t.ticket_id;
+
+-- ---------------------------------------------------------------------
+-- C  The same order with a type of another event is refused
+-- ---------------------------------------------------------------------
+-- Same check as above with @tt_other instead of @tt2. The type is on sale,
+-- but it belongs to another event, so @ok is 0 and nothing is inserted.
+START TRANSACTION;
+SELECT ticket_type_id FROM ticket_types
+WHERE ticket_type_id IN (@tt, @tt_other) ORDER BY ticket_type_id FOR UPDATE;
+
+SET @ok = (SELECT COUNT(*) = 2
+              AND MIN(tt.event_id = @event_id
+                      AND e.status = 'published' AND e.start_time > NOW()
+                      AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+                      AND op.status = 'approved' AND org.is_active = TRUE
+                      AND tt.quota - (SELECT COUNT(*) FROM tickets t
+                                      JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                                      WHERE t.ticket_type_id = tt.ticket_type_id) >= 1)
+              AND (@pay = 'free') = (SUM(tt.price) = 0)
+           FROM ticket_types tt
+           JOIN events e              ON e.event_id = tt.event_id
+           JOIN organizer_profiles op ON op.user_id = e.organizer_id
+           JOIN users org             ON org.user_id = e.organizer_id
+           WHERE tt.ticket_type_id IN (@tt, @tt_other))
+      AND (SELECT role = 'attendee' AND is_active = TRUE FROM users WHERE user_id = @buyer);
+
+INSERT INTO orders (user_id, payment_method)
+SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
+SET @order_c = IF(ROW_COUNT() = 1, LAST_INSERT_ID(), NULL);
+COMMIT;
+SELECT @ok AS checks_passed, @order_c IS NULL AS mixed_event_order_refused;
 
 -- ---------------------------------------------------------------------
 -- U  Check in a ticket at the entrance (FR-16, NFR-08)
 -- ---------------------------------------------------------------------
--- A single UPDATE that only works if the ticket belongs to this organizer's
--- event, the order is paid and the ticket was not used before. If the same
--- ticket is scanned twice at the same time, only one scan can succeed.
+-- A single UPDATE that only works if:
+--   the ticket belongs to this event and the event belongs to the organizer
+--   who scans it, the order is paid, the ticket was not used before, and
+--   check-in is open (from 3 hours before the start until the end).
+-- If the same ticket is scanned twice at the same time, only one scan can
+-- succeed. In the app the scan time is NOW(); the demo event has not started
+-- yet, so it scans once now (refused) and then at one hour before the start.
 SET @code = 'DEMQCRUDAAA4';
+SET @other_organizer = (SELECT user_id FROM organizer_profiles
+                        WHERE status = 'approved' AND user_id <> @organizer
+                        ORDER BY user_id LIMIT 1);
+
+SET @scanner = @organizer, @scan_time = NOW();
 UPDATE tickets t
 JOIN orders o        ON o.order_id = t.order_id
 JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
 JOIN events e        ON e.event_id = tt.event_id
-SET t.checked_in_at = NOW()
-WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @organizer
-  AND o.status = 'paid' AND t.checked_in_at IS NULL;
+SET t.checked_in_at = @scan_time
+WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @scanner
+  AND o.status = 'paid' AND t.checked_in_at IS NULL
+  AND @scan_time BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time;
+SELECT ROW_COUNT() AS scan_before_check_in_opens;
+
+-- Another organizer scans the ticket at a valid time: 0 rows
+SET @scanner = @other_organizer,
+    @scan_time = (SELECT start_time - INTERVAL 1 HOUR FROM events WHERE event_id = @event_id);
+UPDATE tickets t
+JOIN orders o        ON o.order_id = t.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+SET t.checked_in_at = @scan_time
+WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @scanner
+  AND o.status = 'paid' AND t.checked_in_at IS NULL
+  AND @scan_time BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time;
+SELECT ROW_COUNT() AS scan_by_other_organizer;
+
+-- The event's own organizer at the same time: 1 row
+SET @scanner = @organizer;
+UPDATE tickets t
+JOIN orders o        ON o.order_id = t.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+SET t.checked_in_at = @scan_time
+WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @scanner
+  AND o.status = 'paid' AND t.checked_in_at IS NULL
+  AND @scan_time BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time;
 SELECT ROW_COUNT() AS first_scan;
 
 -- Scanning the same ticket again changes 0 rows, so it is rejected
@@ -162,23 +276,33 @@ UPDATE tickets t
 JOIN orders o        ON o.order_id = t.order_id
 JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
 JOIN events e        ON e.event_id = tt.event_id
-SET t.checked_in_at = NOW()
-WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @organizer
-  AND o.status = 'paid' AND t.checked_in_at IS NULL;
+SET t.checked_in_at = @scan_time
+WHERE t.ticket_code = @code AND tt.event_id = @event_id AND e.organizer_id = @scanner
+  AND o.status = 'paid' AND t.checked_in_at IS NULL
+  AND @scan_time BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time;
 SELECT ROW_COUNT() AS second_scan;
 
--- Reason shown to the organizer when a scan fails.
--- DEMQCRUDAAA2 is from the cancelled order, ZZZZZZZZZZZZ does not exist.
-SELECT c.code,
+-- Reason shown to the organizer when a scan fails (checked now, as in the app).
+-- It only finds tickets of the scanning organizer's own event, so another
+-- organizer learns nothing about them. Shown for both organizers:
+--   DEMQCRUDAAA4 used, DEMQCRUDAAA5 valid but check-in not open yet,
+--   DEMQCRUDAAA2 from the cancelled order, ZZZZZZZZZZZZ does not exist.
+SELECT s.organizer_id, c.code,
        COALESCE((SELECT CASE WHEN o.status = 'cancelled'     THEN 'order cancelled'
                              WHEN t.checked_in_at IS NOT NULL THEN CONCAT('already used at ', t.checked_in_at)
+                             WHEN NOW() NOT BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time
+                                                              THEN 'check-in is not open'
                              ELSE 'valid' END
                  FROM tickets t
                  JOIN orders o        ON o.order_id = t.order_id
                  JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
-                 WHERE t.ticket_code = c.code AND tt.event_id = @event_id),
+                 JOIN events e        ON e.event_id = tt.event_id
+                 WHERE t.ticket_code = c.code AND tt.event_id = @event_id
+                   AND e.organizer_id = s.organizer_id),
                 'unknown code for this event') AS result
-FROM (SELECT @code AS code UNION ALL SELECT 'DEMQCRUDAAA2' UNION ALL SELECT 'ZZZZZZZZZZZZ') c;
+FROM (SELECT @organizer AS organizer_id UNION ALL SELECT @other_organizer) s
+CROSS JOIN (SELECT 'DEMQCRUDAAA4' AS code UNION ALL SELECT 'DEMQCRUDAAA5'
+            UNION ALL SELECT 'DEMQCRUDAAA2' UNION ALL SELECT 'ZZZZZZZZZZZZ') c;
 
 -- An order with a checked-in ticket cannot be cancelled (0 rows)
 UPDATE orders o
@@ -198,8 +322,8 @@ SELECT ROW_COUNT() AS cancel_after_check_in;
 -- The app itself never deletes orders, it cancels them. These DELETEs only
 -- clean up the demo. tickets.order_id is ON DELETE RESTRICT, so an order that
 -- still has tickets cannot be deleted (error 1451): the tickets go first.
-DELETE FROM tickets WHERE order_id IN (@order_a, @order_b);
-DELETE FROM orders  WHERE order_id IN (@order_a, @order_b);
+DELETE FROM tickets WHERE order_id IN (@order_a, @order_b, @order_c);
+DELETE FROM orders  WHERE order_id IN (@order_a, @order_b, @order_c);
 
-SELECT (SELECT COUNT(*) FROM orders  WHERE order_id IN (@order_a, @order_b)) AS orders_left,
-       (SELECT COUNT(*) FROM tickets WHERE order_id IN (@order_a, @order_b)) AS tickets_left;
+SELECT (SELECT COUNT(*) FROM orders  WHERE order_id IN (@order_a, @order_b, @order_c)) AS orders_left,
+       (SELECT COUNT(*) FROM tickets WHERE order_id IN (@order_a, @order_b, @order_c)) AS tickets_left;
