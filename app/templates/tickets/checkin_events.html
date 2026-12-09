@@ -22,4 +22,26 @@
 {% else %}
   <div class="alert alert-light border">You have no published events yet.</div>
 {% endif %}
+
+{% if cancellations %}
+  <h2 class="h5 mt-4">Cancellations</h2>
+  <p class="small text-body-secondary">Orders cancelled by buyers, or because the event was cancelled. Refunds are the ticket prices of those orders.</p>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Event</th><th class="text-end">Orders</th><th class="text-end">Cancelled</th><th class="text-end">Rate</th><th class="text-end">Refunded</th></tr></thead>
+      <tbody>
+        {% for c in cancellations %}
+          <tr>
+            <td>{{ c.title }}{% if c.status == 'cancelled' %} <span class="badge text-bg-danger">Cancelled</span>{% endif %}
+                <div class="small text-body-secondary">{{ c.start_time|tickets_dt }}</div></td>
+            <td class="text-end">{{ c.orders }}</td>
+            <td class="text-end">{{ c.cancelled_orders }}</td>
+            <td class="text-end">{{ '%.1f %%'|format(c.cancel_rate_pct) }}</td>
+            <td class="text-end">{{ c.refunded_amount|tickets_money }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
 {% endblock %}
