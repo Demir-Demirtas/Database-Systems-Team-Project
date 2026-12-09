@@ -1,0 +1,71 @@
+{# Social buttons and event rows (owner: Bünyamin Tokdemir). Any page can use them, e.g. the event page:
+     {% from "social/_macros.html" import favorite_button, follow_button with context %}
+     {{ favorite_button(event.event_id, social_is_saved(event.event_id)) }}
+     {{ follow_button(event.organizer_id, social_is_following(event.organizer_id)) }}
+   The forms post to the social blueprint and return to the current page. #}
+
+{% macro back_field() -%}
+  <input type="hidden" name="csrf_token" value="{{ social_csrf_token() }}">
+  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+{%- endmacro %}
+
+{% macro favorite_button(event_id, saved, small=true) -%}
+  {% if session.user_id %}
+    {% if saved %}
+      <form method="post" action="{{ url_for('social.remove_event', event_id=event_id) }}" class="d-inline">
+        {{ back_field() }}
+        <button type="submit" class="btn btn-outline-danger {{ 'btn-sm' if small }}" aria-label="Remove from favorites" title="Remove from favorites">&#9829; Saved</button>
+      </form>
+    {% else %}
+      <form method="post" action="{{ url_for('social.save_event', event_id=event_id) }}" class="d-inline">
+        {{ back_field() }}
+        <button type="submit" class="btn btn-outline-primary {{ 'btn-sm' if small }}" aria-label="Save to favorites">&#9825; Save</button>
+      </form>
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro follow_button(organizer_id, following, small=true) -%}
+  {% if session.user_id and session.user_id != organizer_id %}
+    {% if following %}
+      <form method="post" action="{{ url_for('social.unfollow', organizer_id=organizer_id) }}" class="d-inline">
+        {{ back_field() }}
+        <button type="submit" class="btn btn-outline-secondary {{ 'btn-sm' if small }}" title="Stop following this organizer">Unfollow</button>
+      </form>
+    {% else %}
+      <form method="post" action="{{ url_for('social.follow', organizer_id=organizer_id) }}" class="d-inline">
+        {{ back_field() }}
+        <button type="submit" class="btn btn-primary {{ 'btn-sm' if small }}">Follow</button>
+      </form>
+    {% endif %}
+  {% endif %}
+{%- endmacro %}
+
+{% macro event_title(event) -%}
+  {% set link = social_event_url(event.event_id) %}
+  {% if link %}<a href="{{ link }}" class="fw-semibold">{{ event.title }}</a>{% else %}<span class="fw-semibold">{{ event.title }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro organizer_link(event) -%}
+  <a href="{{ url_for('social.organizer', organizer_id=event.organizer_id) }}">{{ event.organization_name }}</a>
+{%- endmacro %}
+
+{% macro pager(endpoint, page, has_next) -%}
+  {% if page > 1 or has_next %}
+    <nav aria-label="Pages" class="d-flex justify-content-between align-items-center mt-3">
+      <span class="small text-body-secondary">Page {{ page }}</span>
+      <div class="d-flex gap-2">
+        {% if page > 1 %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for(endpoint, page=page - 1, **kwargs) }}">Previous</a>{% endif %}
+        {% if has_next %}<a class="btn btn-outline-secondary btn-sm" href="{{ url_for(endpoint, page=page + 1, **kwargs) }}">Next</a>{% endif %}
+      </div>
+    </nav>
+  {% endif %}
+{%- endmacro %}
+
+{% macro social_tabs(active) -%}
+  <ul class="nav nav-pills mb-3 flex-nowrap overflow-auto">
+    {% for endpoint, label in [('social.feed', 'Feed'), ('social.favorites', 'Saved events'), ('social.following', 'Following')] %}
+      <li class="nav-item"><a class="nav-link text-nowrap {{ 'active' if active == endpoint }}" {% if active == endpoint %}aria-current="page"{% endif %} href="{{ url_for(endpoint) }}">{{ label }}</a></li>
+    {% endfor %}
+  </ul>
+{%- endmacro %}
