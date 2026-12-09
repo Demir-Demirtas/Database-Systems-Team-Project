@@ -209,8 +209,9 @@ CREATE TABLE tickets
   checked_in_at   DATETIME,
   PRIMARY KEY (ticket_id),
   UNIQUE (ticket_code),
+  -- RESTRICT: orders are cancelled, never deleted, so sales and check-in history stay
   FOREIGN KEY (order_id) REFERENCES orders (order_id)
-     ON DELETE CASCADE,
+     ON DELETE RESTRICT,
   FOREIGN KEY (ticket_type_id) REFERENCES ticket_types (ticket_type_id)
      ON DELETE RESTRICT,
   CHECK (REGEXP_LIKE(ticket_code, '^[A-HJ-NP-Z2-9]{12}$', 'c'))

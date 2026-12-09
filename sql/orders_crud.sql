@@ -195,9 +195,11 @@ SELECT ROW_COUNT() AS cancel_after_check_in;
 -- ---------------------------------------------------------------------
 -- D  Delete the demo orders (cleanup)
 -- ---------------------------------------------------------------------
--- The app itself never deletes orders, it cancels them. This DELETE only
--- cleans up the demo; the tickets are removed by ON DELETE CASCADE.
-DELETE FROM orders WHERE order_id IN (@order_a, @order_b);
+-- The app itself never deletes orders, it cancels them. These DELETEs only
+-- clean up the demo. tickets.order_id is ON DELETE RESTRICT, so an order that
+-- still has tickets cannot be deleted (error 1451): the tickets go first.
+DELETE FROM tickets WHERE order_id IN (@order_a, @order_b);
+DELETE FROM orders  WHERE order_id IN (@order_a, @order_b);
 
 SELECT (SELECT COUNT(*) FROM orders  WHERE order_id IN (@order_a, @order_b)) AS orders_left,
        (SELECT COUNT(*) FROM tickets WHERE order_id IN (@order_a, @order_b)) AS tickets_left;
