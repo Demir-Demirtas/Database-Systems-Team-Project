@@ -8,7 +8,7 @@
 USE data_menders;
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 
-SET @buyer = 2;               -- an active attendee
+SET @buyer = 2;               -- an active attendee (organizers and admins may also buy)
 SET @pay   = 'credit_card';
 
 -- Find a ticket type that can be bought now: published event that starts in
@@ -59,10 +59,11 @@ GROUP BY tt.ticket_type_id, tt.name, tt.quota;
 -- so if two people buy at the same time the second one waits and then sees
 -- the updated count. This is how we avoid selling more than the quota.
 -- The purchase is accepted only if:
---   the buyer is an active attendee, 1 to 10 tickets are asked for,
---   the event is published and has not started, its organizer is still
---   approved and active, the sales period is open, there are enough seats,
---   and 'free' is used only when the total is 0.
+--   the buyer's account is active (attendees, organizers and admins can buy)
+--   and the buyer is not the organizer of the event, 1 to 10 tickets are
+--   asked for, the event is published and has not started, its organizer is
+--   still approved and active, the sales period is open, there are enough
+--   seats, and 'free' is used only when the total is 0.
 -- In the app the codes are random (Python secrets); here they are fixed.
 SET @qty = 2;
 START TRANSACTION;
@@ -70,7 +71,7 @@ SELECT ticket_type_id FROM ticket_types WHERE ticket_type_id = @tt FOR UPDATE;
 
 SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
               AND NOW() BETWEEN tt.sales_start AND tt.sales_end
-              AND op.status = 'approved' AND org.is_active = TRUE
+              AND op.status = 'approved' AND org.is_active = TRUE AND e.organizer_id <> @buyer
               AND tt.quota - (SELECT COUNT(*) FROM tickets t
                               JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                               WHERE t.ticket_type_id = tt.ticket_type_id) >= @qty
@@ -81,7 +82,7 @@ SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
            JOIN users org             ON org.user_id = e.organizer_id
            WHERE tt.ticket_type_id = @tt)
       AND @qty BETWEEN 1 AND 10
-      AND (SELECT role = 'attendee' AND is_active = TRUE FROM users WHERE user_id = @buyer);
+      AND (SELECT is_active = TRUE FROM users WHERE user_id = @buyer);
 
 INSERT INTO orders (user_id, payment_method)
 SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
@@ -163,7 +164,7 @@ SET @ok = (SELECT COUNT(*) = 1 + (@tt2 IS NOT NULL)
               AND MIN(tt.event_id = @event_id
                       AND e.status = 'published' AND e.start_time > NOW()
                       AND NOW() BETWEEN tt.sales_start AND tt.sales_end
-                      AND op.status = 'approved' AND org.is_active = TRUE
+                      AND op.status = 'approved' AND org.is_active = TRUE AND e.organizer_id <> @buyer
                       AND tt.quota - (SELECT COUNT(*) FROM tickets t
                                       JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                                       WHERE t.ticket_type_id = tt.ticket_type_id) >= 1)
@@ -173,7 +174,7 @@ SET @ok = (SELECT COUNT(*) = 1 + (@tt2 IS NOT NULL)
            JOIN organizer_profiles op ON op.user_id = e.organizer_id
            JOIN users org             ON org.user_id = e.organizer_id
            WHERE tt.ticket_type_id IN (@tt, @tt2))
-      AND (SELECT role = 'attendee' AND is_active = TRUE FROM users WHERE user_id = @buyer);
+      AND (SELECT is_active = TRUE FROM users WHERE user_id = @buyer);
 
 INSERT INTO orders (user_id, payment_method)
 SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
@@ -202,7 +203,7 @@ SET @ok = (SELECT COUNT(*) = 2
               AND MIN(tt.event_id = @event_id
                       AND e.status = 'published' AND e.start_time > NOW()
                       AND NOW() BETWEEN tt.sales_start AND tt.sales_end
-                      AND op.status = 'approved' AND org.is_active = TRUE
+                      AND op.status = 'approved' AND org.is_active = TRUE AND e.organizer_id <> @buyer
                       AND tt.quota - (SELECT COUNT(*) FROM tickets t
                                       JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                                       WHERE t.ticket_type_id = tt.ticket_type_id) >= 1)
@@ -212,13 +213,45 @@ SET @ok = (SELECT COUNT(*) = 2
            JOIN organizer_profiles op ON op.user_id = e.organizer_id
            JOIN users org             ON org.user_id = e.organizer_id
            WHERE tt.ticket_type_id IN (@tt, @tt_other))
-      AND (SELECT role = 'attendee' AND is_active = TRUE FROM users WHERE user_id = @buyer);
+      AND (SELECT is_active = TRUE FROM users WHERE user_id = @buyer);
 
 INSERT INTO orders (user_id, payment_method)
 SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
 SET @order_c = IF(ROW_COUNT() = 1, LAST_INSERT_ID(), NULL);
 COMMIT;
 SELECT @ok AS checks_passed, @order_c IS NULL AS mixed_event_order_refused;
+
+-- ---------------------------------------------------------------------
+-- C  An organizer cannot buy tickets for their own event
+-- ---------------------------------------------------------------------
+-- Same check as the first purchase, with the event's organizer as buyer.
+-- The account is active and the type is on sale, but e.organizer_id is the
+-- buyer, so nothing is inserted. (They can buy for other organizers' events.)
+SET @qty = 1, @buyer = @organizer;
+START TRANSACTION;
+SELECT ticket_type_id FROM ticket_types WHERE ticket_type_id = @tt FOR UPDATE;
+
+SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
+              AND NOW() BETWEEN tt.sales_start AND tt.sales_end
+              AND op.status = 'approved' AND org.is_active = TRUE AND e.organizer_id <> @buyer
+              AND tt.quota - (SELECT COUNT(*) FROM tickets t
+                              JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                              WHERE t.ticket_type_id = tt.ticket_type_id) >= @qty
+              AND (@pay = 'free') = (tt.price = 0)
+           FROM ticket_types tt
+           JOIN events e              ON e.event_id = tt.event_id
+           JOIN organizer_profiles op ON op.user_id = e.organizer_id
+           JOIN users org             ON org.user_id = e.organizer_id
+           WHERE tt.ticket_type_id = @tt)
+      AND @qty BETWEEN 1 AND 10
+      AND (SELECT is_active = TRUE FROM users WHERE user_id = @buyer);
+
+INSERT INTO orders (user_id, payment_method)
+SELECT @buyer, @pay FROM DUAL WHERE @ok = 1;
+SET @order_d = IF(ROW_COUNT() = 1, LAST_INSERT_ID(), NULL);
+COMMIT;
+SELECT @ok AS checks_passed, @order_d IS NULL AS own_event_order_refused;
+SET @buyer = 2;
 
 -- ---------------------------------------------------------------------
 -- U  Check in a ticket at the entrance (FR-16, NFR-08)
@@ -322,8 +355,8 @@ SELECT ROW_COUNT() AS cancel_after_check_in;
 -- The app itself never deletes orders, it cancels them. These DELETEs only
 -- clean up the demo. tickets.order_id is ON DELETE RESTRICT, so an order that
 -- still has tickets cannot be deleted (error 1451): the tickets go first.
-DELETE FROM tickets WHERE order_id IN (@order_a, @order_b, @order_c);
-DELETE FROM orders  WHERE order_id IN (@order_a, @order_b, @order_c);
+DELETE FROM tickets WHERE order_id IN (@order_a, @order_b, @order_c, @order_d);
+DELETE FROM orders  WHERE order_id IN (@order_a, @order_b, @order_c, @order_d);
 
-SELECT (SELECT COUNT(*) FROM orders  WHERE order_id IN (@order_a, @order_b, @order_c)) AS orders_left,
-       (SELECT COUNT(*) FROM tickets WHERE order_id IN (@order_a, @order_b, @order_c)) AS tickets_left;
+SELECT (SELECT COUNT(*) FROM orders  WHERE order_id IN (@order_a, @order_b, @order_c, @order_d)) AS orders_left,
+       (SELECT COUNT(*) FROM tickets WHERE order_id IN (@order_a, @order_b, @order_c, @order_d)) AS tickets_left;
