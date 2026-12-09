@@ -29,7 +29,6 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(os.path.join(ROOT, ".env"))
 TEST_DB = "data_menders_test"
-os.environ["DB_NAME"] = TEST_DB
 
 import mysql.connector  # noqa: E402
 from mysql.connector import errorcode  # noqa: E402
@@ -70,11 +69,11 @@ INSERT INTO venues (venue_id, name, address, city, created_by) VALUES
 INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES
  (1, '2026-01-01 00:00:00', 500);
 INSERT INTO event_categories (category_id, name) VALUES (1, 'Concert');
-INSERT INTO events (event_id, organizer_id, venue_id, category_id, title, start_time, end_time, status) VALUES
- (1, 3, 1, 1, 'Future show A', '2030-01-10 20:00:00', '2030-01-10 22:00:00', 'published'),
- (2, 3, 1, 1, 'Future show B', '2030-02-10 20:00:00', '2030-02-10 22:00:00', 'published'),
- (3, 4, 1, 1, 'Past concert',  '2026-10-01 20:00:00', '2026-10-01 22:00:00', 'published'),
- (4, 4, 1, 1, 'Draft concert', '2030-03-01 20:00:00', '2030-03-01 22:00:00', 'draft');
+INSERT INTO events (event_id, organizer_id, venue_id, category_id, title, start_time, end_time, status, created_at) VALUES
+ (1, 3, 1, 1, 'Future show A', '2030-01-10 20:00:00', '2030-01-10 22:00:00', 'published', '2026-08-01 10:00:00'),
+ (2, 3, 1, 1, 'Future show B', '2030-02-10 20:00:00', '2030-02-10 22:00:00', 'published', '2026-08-01 10:00:00'),
+ (3, 4, 1, 1, 'Past concert',  '2026-10-01 20:00:00', '2026-10-01 22:00:00', 'published', '2026-08-01 10:00:00'),
+ (4, 4, 1, 1, 'Draft concert', '2030-03-01 20:00:00', '2030-03-01 22:00:00', 'draft',     '2026-08-01 10:00:00');
 INSERT INTO ticket_types (ticket_type_id, event_id, name, price, quota, sales_start, sales_end) VALUES
  (1, 3, 'Standard', 100.00, 100, '2026-09-01 00:00:00', '2026-10-01 19:00:00');
 INSERT INTO orders (order_id, user_id, payment_method, status, created_at, cancelled_at) VALUES
