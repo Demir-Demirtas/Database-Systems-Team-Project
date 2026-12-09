@@ -10,8 +10,8 @@ Database: MySQL 8.4 with raw, parameterized SQL (no ORM).
 
 | Member | Module (blueprint) | Requirements | Tables |
 |---|---|---|---|
-| Demir Demirtaş (leader) | `auth` | FR-01 – FR-04, NFR-01, NFR-02 | users, organizer_profiles |
-| Ufuk Talha Can Güngör | `admin` | FR-05 – FR-08, NFR-03, NFR-04 | venues, event_categories |
+| Demir Demirtaş (leader) | `auth` | FR-01 – FR-04, NFR-01, NFR-02 | users, organizer_applications, organizer_profiles |
+| Ufuk Talha Can Güngör | `admin` | FR-05 – FR-08, NFR-03, NFR-04 | venues, venue_capacities, event_categories |
 | Mustafa Kerem Erten | `events` | FR-09 – FR-12, NFR-05, NFR-06 | events, ticket_types |
 | Salih Yiğit Dönmez | `tickets` | FR-13 – FR-16, NFR-07, NFR-08 | orders, tickets |
 | Bünyamin Tokdemir | `social` + shared templates | FR-17 – FR-20, NFR-09, NFR-10 | follows, favorites |
@@ -30,10 +30,16 @@ app/
 sql/
   schema.sql         creates the database and all tables
   data.sql           sample data, one section per member (see "Sample data ID plan")
+  generated_venues_data.sql  optional extra venues 11–200 and categories 9–12 (demo only)
   <module>_crud.sql  CRUD statements of each module, runnable in the MySQL client
   <module>_queries.sql  complex queries planned in Milestone 2
 scripts/
-  create_user.py     creates a user with a hashed password (e.g., the first admin)
+  create_user.py     creates a user with a hashed password (e.g., an extra admin)
+  generate_venues_data.py  writes sql/generated_venues_data.sql
+tests/               test_accounts_module.py, test_admin_*.py (see "Tests")
+docs/
+  milestone2/        per-member Milestone 2 documents
+  milestone3/        ER diagram (er_diagram.png, drawn by make_er.py) and design notes
 run.py               starts the development server
 ```
 
@@ -59,14 +65,25 @@ cp .env.example .env              # Windows: copy .env.example .env
 mysql -u root -p < sql/schema.sql
 mysql -u root -p data_menders < sql/data.sql
 
-# 5. First admin account
-python scripts/create_user.py admin@example.com "Admin" admin
-
-# 6. Run
+# 5. Run
 python run.py                     # http://127.0.0.1:5000
 ```
 
+Windows PowerShell has no `<` redirection; use `source` instead, and activate the
+virtual environment with `venv\Scripts\Activate.ps1` (run
+`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` first if it is blocked):
+
+```powershell
+mysql -u root -p -e "source sql/schema.sql"
+mysql -u root -p data_menders -e "source sql/data.sql"
+```
+
+The sample data already contains demo accounts, all with the password `DemoPass123!`:
+`admin@example.com` (admin), `mehmet.kaya@example.com` (organizer),
+`ayse.yilmaz@example.com` (attendee). `scripts/create_user.py` is only needed for extra accounts.
+
 To reset the database at any time, run step 4 again (schema.sql drops and recreates it).
+After a schema change on `main`, every member must reset the database this way.
 
 ## Writing SQL
 
@@ -103,16 +120,20 @@ so every section can reference the others without guessing.
 | Order | Table | IDs | Rules | Owner |
 |---|---|---|---|---|
 | 1 | users | 1–40 | 1 admin · 3, 4, 9, 10 organizers · 2 and 11–40 active attendees · 5 pending applicant · 6 rejected applicant · 7 deactivated · 8 deleted | Demir |
-| 1 | organizer_profiles | 3, 4, 9, 10 approved · 5 pending · 6 rejected | Only approved organizers own events and can be followed | Demir |
+| 1 | organizer_applications | (user_id, application_no) | 3, 9, 10 approved #1 · 4 rejected #1, approved #2 · 5 pending #1 · 6 rejected #1, pending #2 | Demir |
+| 1 | organizer_profiles | 3, 4, 9, 10 | Only approved organizers have a profile; only they own events and can be followed | Demir |
 | 2 | venues | 1–10 | `created_by` ∈ {3, 4, 9, 10} | Ufuk |
+| 2 | venue_capacities | (venue_id, valid_from) | One period per venue from 2026-01-01; capacity on an event's date = latest `valid_from` ≤ `start_time` | Ufuk |
 | 2 | event_categories | 1–8 | All active | Ufuk |
 | 3 | events | 1–30 | `organizer_id` ∈ {3, 4, 9, 10}, `venue_id` 1–10, `category_id` 1–8; past and upcoming events, several statuses; `created_at` in the past | Mustafa |
-| 3 | ticket_types | 1–60 | 1–3 per event; total quota of an event ≤ venue capacity | Mustafa |
+| 3 | ticket_types | 1–60 | 1–3 per event; total quota of an event ≤ the venue's capacity on the event's date | Mustafa |
 | 4 | orders | 1–40 | `user_id` ∈ {2, 11–40}; some cancelled | Yiğit |
 | 4 | tickets | 1–80 | Only ticket types of published events; sold tickets ≤ quota | Yiğit |
 | 5 | follows, favorites | — | Active users only (not 7 or 8); favorites on events 1–30 | Bünyamin |
 
-Users 7 and 8 are special test cases: do not reference them in other sections.
+Users 5–8 are special test cases: do not reference them in other sections (5 and 6 are not organizers,
+7 is deactivated, 8 is deleted). `sql/generated_venues_data.sql` adds venues 11–200 and categories
+9–12; load it only into a demo database, after `data.sql`, never before running the tests.
 Every row must satisfy the constraints in `schema.sql`; check with a fresh load:
 
 ```bash
@@ -129,6 +150,18 @@ Put the raw SQL of your module in `sql/` so it can be run and shown without Flas
   (example: `sql/accounts_crud.sql`).
 - `sql/<module>_queries.sql` — the complex queries planned in Milestone 2
   (examples: `sql/accounts_queries.sql`, `sql/social_queries.sql`).
+
+## Tests
+
+Run against a local MySQL server, with the virtual environment active:
+
+```bash
+python -m pytest tests                    # all tests
+python tests/test_accounts_module.py      # accounts module, with a readable report
+```
+
+`test_accounts_module.py` builds its own database `data_menders_test` and drops it at the end.
+The `test_admin_*.py` files use the database named in `.env`, loaded with `schema.sql` and `data.sql`.
 
 ## Git workflow
 
