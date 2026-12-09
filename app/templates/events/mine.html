@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}My events{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">My events</h1>
+  <a class="btn btn-primary" href="{{ url_for('events.create') }}">New event</a>
+</div>
+
+{% if no_sales %}
+  <div class="alert alert-warning">
+    <strong>Starting within 7 days without any sale:</strong>
+    {% for e in no_sales %}<a class="alert-link" href="{{ url_for('events.detail', event_id=e.event_id) }}">{{ e.title }}</a> ({{ e.start_time.strftime('%d %b %H:%M') }}){{ ', ' if not loop.last }}{% endfor %}
+  </div>
+{% endif %}
+
+{% if rows %}
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead><tr><th>Event</th><th>Starts</th><th>Status</th><th class="text-end">Types</th><th class="text-end">Sold</th><th class="text-end">Revenue</th><th></th></tr></thead>
+      <tbody>
+        {% for e in rows %}
+          <tr>
+            <td><a href="{{ url_for('events.detail', event_id=e.event_id) }}">{{ e.title }}</a></td>
+            <td class="text-nowrap">{{ e.start_time.strftime('%d %b %Y, %H:%M') }}</td>
+            <td><span class="badge text-bg-{{ {'published': 'success', 'draft': 'warning', 'cancelled': 'secondary'}[e.status] }}">{{ e.status|capitalize }}</span></td>
+            <td class="text-end">{{ e.type_count }}</td>
+            <td class="text-end">{{ e.tickets_sold }}</td>
+            <td class="text-end">₺{{ '%.2f'|format(e.revenue) }}</td>
+            <td class="text-end text-nowrap">
+              {% if e.status != 'cancelled' %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('events.ticket_types', event_id=e.event_id) }}">Ticket types</a>{% endif %}
+              {% if e.deletable %}<span class="small text-body-secondary ms-1" title="No ticket sold yet">deletable</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="text-body-secondary">You have no events yet.</p>
+{% endif %}
+<div class="d-flex gap-2">
+  {% if is_later_page %}<a class="btn btn-outline-secondary" href="{{ url_for('events.mine') }}">First page</a>{% endif %}
+  {% if next_args %}<a class="btn btn-outline-primary" href="{{ url_for('events.mine', **next_args) }}">Older events</a>{% endif %}
+</div>
+{% endblock %}

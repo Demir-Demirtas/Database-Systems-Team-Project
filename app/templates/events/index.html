@@ -1,6 +1,91 @@
 {% extends "base.html" %}
 {% block title %}Events{% endblock %}
 {% block content %}
-<h1 class="h3 mb-3">Events</h1>
-<p class="text-body-secondary">This module is under construction (Mustafa Kerem Erten).</p>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">Upcoming events</h1>
+  {% if session.role == 'organizer' %}
+    <div>
+      <a class="btn btn-outline-secondary" href="{{ url_for('events.mine') }}">My events</a>
+      <a class="btn btn-primary" href="{{ url_for('events.create') }}">New event</a>
+    </div>
+  {% endif %}
+</div>
+
+<form method="get" class="row g-2 align-items-end mb-3" action="{{ url_for('events.index') }}">
+  <div class="col-12 col-md-4">
+    <label class="form-label small mb-1" for="q">Keyword</label>
+    <input id="q" name="q" class="form-control" value="{{ filters.q }}" maxlength="100" placeholder="e.g. jazz, workshop">
+  </div>
+  <div class="col-6 col-md-2">
+    <label class="form-label small mb-1" for="category">Category</label>
+    <select id="category" name="category" class="form-select">
+      <option value="">All</option>
+      {% for c in categories %}<option value="{{ c.category_id }}" {{ 'selected' if filters.category == c.category_id }}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-6 col-md-2">
+    <label class="form-label small mb-1" for="city">City</label>
+    <select id="city" name="city" class="form-select">
+      <option value="">All</option>
+      {% for c in cities %}<option {{ 'selected' if filters.city == c.city }}>{{ c.city }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-6 col-md-2">
+    <label class="form-label small mb-1" for="max_price">Max price (₺)</label>
+    <input id="max_price" name="max_price" type="number" min="0" step="0.01" class="form-control" value="{{ filters.max_price }}">
+  </div>
+  <div class="col-6 col-md-2 d-grid">
+    <button class="btn btn-primary" type="submit">Search</button>
+  </div>
+  <div class="col-6 col-md-3">
+    <label class="form-label small mb-1" for="from">From</label>
+    <input id="from" name="from" type="datetime-local" class="form-control" value="{{ filters['from'] }}">
+  </div>
+  <div class="col-6 col-md-3">
+    <label class="form-label small mb-1" for="to">To</label>
+    <input id="to" name="to" type="datetime-local" class="form-control" value="{{ filters.to }}">
+  </div>
+  <div class="col-12 col-md-2"><a class="btn btn-link px-0" href="{{ url_for('events.index') }}">Clear filters</a></div>
+</form>
+
+{% if keyword_ignored %}
+  <div class="alert alert-info py-2">Search words need at least 3 letters, so the keyword was ignored.</div>
+{% endif %}
+
+{% if popular %}
+  <div class="mb-3 small">
+    <span class="text-body-secondary me-1">Popular now:</span>
+    {% for p in popular %}
+      <a class="badge rounded-pill text-bg-light border text-decoration-none me-1"
+         href="{{ url_for('events.index', city=p.city, category=p.category_id) }}">{{ p.category }} in {{ p.city }} ({{ p.upcoming_events }})</a>
+    {% endfor %}
+  </div>
+{% endif %}
+
+{% if rows %}
+  <div class="list-group mb-3">
+    {% for e in rows %}
+      <a class="list-group-item list-group-item-action" href="{{ url_for('events.detail', event_id=e.event_id) }}">
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <div>
+            <div class="fw-semibold">{{ e.title }}</div>
+            <div class="small text-body-secondary">{{ e.start_time.strftime('%d %b %Y, %H:%M') }} · {{ e.venue }}, {{ e.city }} · {{ e.category }} · {{ e.organization_name }}</div>
+          </div>
+          <div class="text-nowrap">
+            {% if e.min_price is not none %}
+              {% if e.min_price == 0 %}<span class="badge text-bg-success">Free</span>{% else %}<span class="small">from</span> <strong>₺{{ '%.2f'|format(e.min_price) }}</strong>{% endif %}
+            {% else %}<span class="small text-body-secondary">Sales closed</span>{% endif %}
+          </div>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+{% else %}
+  <p class="text-body-secondary">No upcoming events match these filters.</p>
+{% endif %}
+
+<div class="d-flex gap-2">
+  {% if is_later_page %}<a class="btn btn-outline-secondary" href="{{ url_for('events.index', **filters) }}">First page</a>{% endif %}
+  {% if next_args %}<a class="btn btn-outline-primary" href="{{ url_for('events.index', **next_args) }}">Next page</a>{% endif %}
+</div>
 {% endblock %}

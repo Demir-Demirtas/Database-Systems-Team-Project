@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Ticket types{% endblock %}
+{% block content %}
+<h1 class="h3 mb-1">Ticket types</h1>
+<p class="text-body-secondary mb-3">
+  <a href="{{ url_for('events.detail', event_id=event.event_id) }}">{{ event.title }}</a>
+  · {{ event.start_time.strftime('%d %b %Y, %H:%M') }} · {{ event.status|capitalize }}
+</p>
+<p class="small">
+  Seats in ticket types: <strong>{{ '{:,}'.format(total_quota) }}</strong>
+  {% if capacity %} of <strong>{{ '{:,}'.format(capacity) }}</strong> (venue capacity on the event date){% else %}<span class="text-danger">· no venue capacity defined for the event date</span>{% endif %}
+</p>
+
+{% if types %}
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead><tr><th>Name</th><th class="text-end">Price</th><th class="text-end">Quota</th><th class="text-end">Sold</th><th>Sales period</th><th></th></tr></thead>
+      <tbody>
+        {% for t in types %}
+          <tr>
+            <td>{{ t.name }}</td>
+            <td class="text-end">₺{{ '%.2f'|format(t.price) }}</td>
+            <td class="text-end">{{ t.quota }}</td>
+            <td class="text-end">{{ t.tickets_paid }}</td>
+            <td class="small">{{ t.sales_start.strftime('%d %b %Y %H:%M') }} – {{ t.sales_end.strftime('%d %b %Y %H:%M') }}</td>
+            <td class="text-end text-nowrap">
+              {% if t.tickets_any == 0 and event.status != 'cancelled' %}
+                <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('events.ticket_type_edit', event_id=event.event_id, type_id=t.ticket_type_id) }}">Edit</a>
+                <form method="post" class="d-inline" action="{{ url_for('events.ticket_type_delete', event_id=event.event_id, type_id=t.ticket_type_id) }}"
+                      onsubmit="return confirm('Remove this ticket type?');">
+                  <input type="hidden" name="csrf_token" value="{{ events_csrf_token() }}">
+                  <button class="btn btn-sm btn-outline-danger">Remove</button>
+                </form>
+              {% else %}<span class="small text-body-secondary">{{ 'locked: tickets exist' if t.tickets_any else '' }}</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <p class="text-body-secondary">No ticket types yet. An event needs at least one before it can be published.</p>
+{% endif %}
+
+{% if event.status != 'cancelled' %}
+  <h2 class="h5 mt-4">Add a ticket type</h2>
+  {% include "events/_ticket_type_fields.html" %}
+{% endif %}
+<a class="btn btn-link px-0 mt-2" href="{{ url_for('events.detail', event_id=event.event_id) }}">Back to the event</a>
+{% endblock %}

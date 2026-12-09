@@ -1,0 +1,31 @@
+{% if errors.general %}<div class="alert alert-danger">{{ errors.general }}</div>{% endif %}
+<form method="post" class="row g-3" style="max-width: 760px"
+      action="{{ url_for('events.ticket_type_edit', event_id=event.event_id, type_id=ticket_type.ticket_type_id) if ticket_type else url_for('events.ticket_types', event_id=event.event_id) }}">
+  <input type="hidden" name="csrf_token" value="{{ events_csrf_token() }}">
+  <div class="col-md-4">
+    <label class="form-label" for="name">Name <span class="text-danger">*</span></label>
+    <input id="name" name="name" maxlength="50" required class="form-control {{ 'is-invalid' if errors.name }}" value="{{ form.name }}" placeholder="e.g. Standard, Student, VIP">
+    {% if errors.name %}<div class="invalid-feedback">{{ errors.name }}</div>{% endif %}
+  </div>
+  <div class="col-6 col-md-4">
+    <label class="form-label" for="price">Price (₺) <span class="text-danger">*</span></label>
+    <input id="price" name="price" type="number" min="0" step="0.01" required class="form-control {{ 'is-invalid' if errors.price }}" value="{{ form.price }}">
+    {% if errors.price %}<div class="invalid-feedback">{{ errors.price }}</div>{% endif %}
+  </div>
+  <div class="col-6 col-md-4">
+    <label class="form-label" for="quota">Seats <span class="text-danger">*</span></label>
+    <input id="quota" name="quota" type="number" min="1" step="1" required class="form-control {{ 'is-invalid' if errors.quota }}" value="{{ form.quota }}">
+    {% if errors.quota %}<div class="invalid-feedback">{{ errors.quota }}</div>{% endif %}
+  </div>
+  <div class="col-md-6">
+    <label class="form-label" for="sales_start">Sales start <span class="text-danger">*</span></label>
+    <input id="sales_start" name="sales_start" type="datetime-local" required class="form-control {{ 'is-invalid' if errors.sales_start }}" value="{{ form.sales_start }}">
+    {% if errors.sales_start %}<div class="invalid-feedback">{{ errors.sales_start }}</div>{% endif %}
+  </div>
+  <div class="col-md-6">
+    <label class="form-label" for="sales_end">Sales end <span class="text-danger">*</span></label>
+    <input id="sales_end" name="sales_end" type="datetime-local" required class="form-control {{ 'is-invalid' if errors.sales_end }}" value="{{ form.sales_end }}">
+    {% if errors.sales_end %}<div class="invalid-feedback">{{ errors.sales_end }}</div>{% else %}<div class="form-text">Must be no later than the event start.</div>{% endif %}
+  </div>
+  <div class="col-12"><button class="btn btn-primary" type="submit">{{ 'Save changes' if ticket_type else 'Add ticket type' }}</button></div>
+</form>
