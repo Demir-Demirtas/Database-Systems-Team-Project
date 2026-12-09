@@ -1,0 +1,229 @@
+"""Events module tests (FR-09 to FR-12) — owner: Mustafa Kerem Erten.
+
+Runs against the local demo database (schema.sql + data.sql) through the Flask test client.
+Temporary events are created with a unique title and deleted again; demo rows that a test
+changes are restored. Run from the project root:  python -m pytest -q tests/test_events_module.py
+"""
+from datetime import timedelta
+from pathlib import Path
+from uuid import uuid4
+import re
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app import create_app
+from app.db import execute, query
+
+PASSWORD = "DemoPass123!"
+ORGANIZER = "mehmet.kaya@example.com"        # user 3
+OTHER_ORGANIZER = "zeynep.demir@example.com"  # user 4
+ORGANIZER_9 = "deniz.aydin@example.com"       # user 9, owns event 11 (has sold tickets)
+ATTENDEE = "ayse.yilmaz@example.com"          # user 2
+
+
+class EventsModule(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = create_app()
+        cfg = cls.app.config
+        if cfg["DB_HOST"] not in ("localhost", "127.0.0.1", "::1") or cfg["DB_NAME"] != "data_menders":
+            raise RuntimeError("Use only the local disposable data_menders database.")
+        cls.app.config.update(TESTING=True)
+
+    # -- helpers ------------------------------------------------------------
+    def sql(self, statement, params=(), one=False):
+        with self.app.app_context():
+            return query(statement, params, one=one)
+
+    def run_sql(self, statement, params=()):
+        with self.app.app_context():
+            return execute(statement, params)
+
+    def login(self, email):
+        client = self.app.test_client()
+        response = client.post("/auth/login", data={"email": email, "password": PASSWORD})
+        self.assertEqual(response.status_code, 302, email)
+        client.get("/events/")                              # renders a page, creates the CSRF token
+        with client.session_transaction() as s:
+            token = s.get("events_csrf")
+        if token is None:
+            client.get("/events/new")                       # organizers only; attendees get 403 and no token
+            with client.session_transaction() as s:
+                token = s.get("events_csrf")
+        client.csrf = token or ""
+        return client
+
+    def db_now(self):
+        return self.sql("SELECT NOW() AS now", one=True)["now"].replace(second=0, microsecond=0)
+
+    @staticmethod
+    def dt(value):
+        return value.strftime("%Y-%m-%dT%H:%M")
+
+    def create_draft(self, client, venue_id=5, days=40):
+        """Create a draft through the form; registers cleanup; returns event_id."""
+        title = "Test event " + uuid4().hex[:10]
+        start = self.db_now() + timedelta(days=days)
+        response = client.post("/events/new", data={
+            "csrf_token": client.csrf, "title": title, "description": "Created by the events tests.",
+            "category_id": "1", "venue_id": str(venue_id),
+            "start_time": self.dt(start), "end_time": self.dt(start + timedelta(hours=2))})
+        row = self.sql("SELECT event_id FROM events WHERE title = %s", (title,), one=True)
+        if row:
+            self.addCleanup(self.run_sql, "DELETE FROM events WHERE event_id = %s", (row["event_id"],))
+        self.assertEqual(response.status_code, 302, response.get_data(as_text=True)[:500])
+        self.assertIsNotNone(row)
+        return row["event_id"], start
+
+    def add_type(self, client, event_id, start, name="Standard", quota=50, price="100.00"):
+        return client.post(f"/events/{event_id}/ticket-types", data={
+            "csrf_token": client.csrf, "name": name, "price": price, "quota": str(quota),
+            "sales_start": self.dt(self.db_now()), "sales_end": self.dt(start)})
+
+    # -- FR-12: search and event page --------------------------------------
+    def test_search_lists_only_upcoming_published_events(self):
+        client = self.app.test_client()
+        page = client.get("/events/").get_data(as_text=True)
+        ids = {int(i) for i in re.findall(r'href="/events/(\d+)"', page)}
+        self.assertTrue(ids)
+        marks = ", ".join(["%s"] * len(ids))
+        rows = self.sql("SELECT event_id, status, start_time > NOW() AS upcoming FROM events "
+                        "WHERE event_id IN (" + marks + ")", tuple(ids))
+        self.assertTrue(all(r["status"] == "published" and r["upcoming"] for r in rows))
+
+    def test_keyword_search_and_hostile_input(self):
+        client = self.app.test_client()
+        self.assertIn("Winter Rock Night", client.get("/events/?q=rock").get_data(as_text=True))
+        for keyword in ("a@b.com", "(", "+", "--", "*", '"x', "ro", "'; DROP TABLE events; --", "x" * 300):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(client.get("/events/", query_string={"q": keyword}).status_code, 200)
+
+    def test_filters_and_keyset_paging(self):
+        client = self.app.test_client()
+        page = client.get("/events/", query_string={"category": 1, "city": "İstanbul", "max_price": "300"})
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Winter Rock Night", page.get_data(as_text=True))
+        later = client.get("/events/", query_string={"after_start": "2027-01-01T00:00", "after_id": 1})
+        self.assertNotIn("Winter Rock Night", later.get_data(as_text=True))       # 12 Dec 2026 is before
+
+    def test_event_page_visibility(self):
+        anonymous = self.app.test_client()
+        self.assertEqual(anonymous.get("/events/11").status_code, 200)
+        self.assertIn("was cancelled", anonymous.get("/events/25").get_data(as_text=True))
+        self.assertEqual(anonymous.get("/events/27").status_code, 404)             # draft of organizer 9
+        self.assertEqual(self.login(ATTENDEE).get("/events/27").status_code, 404)
+        self.assertEqual(self.login(ORGANIZER_9).get("/events/27").status_code, 200)
+        self.assertEqual(anonymous.get("/events/999999").status_code, 404)
+
+    # -- access control and CSRF -------------------------------------------
+    def test_access_control(self):
+        self.assertEqual(self.app.test_client().get("/events/new").status_code, 302)
+        self.assertEqual(self.login(ATTENDEE).get("/events/new").status_code, 403)
+        self.assertEqual(self.login(ATTENDEE).get("/events/mine").status_code, 403)
+        other = self.login(OTHER_ORGANIZER)
+        self.assertEqual(other.get("/events/11/edit").status_code, 403)
+        self.assertEqual(other.post("/events/11/cancel", data={"csrf_token": other.csrf}).status_code, 403)
+        page = self.login(ORGANIZER).get("/events/mine").get_data(as_text=True)
+        ids = {int(i) for i in re.findall(r'href="/events/(\d+)"', page)}
+        marks = ", ".join(["%s"] * len(ids))
+        owners = {r["organizer_id"] for r in self.sql(
+            "SELECT organizer_id FROM events WHERE event_id IN (" + marks + ")", tuple(ids))}
+        self.assertEqual(owners, {3})
+
+    def test_csrf_required(self):
+        client = self.login(ORGANIZER)
+        self.assertEqual(client.post("/events/new", data={"title": "x"}).status_code, 403)
+        self.assertEqual(client.post("/events/11/cancel", data={"csrf_token": "wrong"}).status_code, 403)
+
+    # -- FR-09 / FR-10 / FR-11: full life cycle -----------------------------
+    def test_create_add_types_publish_cancel_delete(self):
+        client = self.login(ORGANIZER)
+        event_id, start = self.create_draft(client)
+        self.assertEqual(self.sql("SELECT status FROM events WHERE event_id=%s", (event_id,), one=True)["status"], "draft")
+        # publishing without a ticket type is refused
+        client.post(f"/events/{event_id}/publish", data={"csrf_token": client.csrf})
+        self.assertEqual(self.sql("SELECT status FROM events WHERE event_id=%s", (event_id,), one=True)["status"], "draft")
+        self.assertEqual(self.add_type(client, event_id, start).status_code, 302)
+        self.assertEqual(self.add_type(client, event_id, start, name="Standard").status_code, 400)   # duplicate name
+        client.post(f"/events/{event_id}/publish", data={"csrf_token": client.csrf})
+        self.assertEqual(self.sql("SELECT status FROM events WHERE event_id=%s", (event_id,), one=True)["status"], "published")
+        # the only ticket type of a published event cannot be removed
+        type_id = self.sql("SELECT ticket_type_id FROM ticket_types WHERE event_id=%s", (event_id,), one=True)["ticket_type_id"]
+        client.post(f"/events/{event_id}/ticket-types/{type_id}/delete", data={"csrf_token": client.csrf})
+        self.assertIsNotNone(self.sql("SELECT 1 AS x FROM ticket_types WHERE ticket_type_id=%s", (type_id,), one=True))
+        # cancel, then delete (no ticket was sold)
+        client.post(f"/events/{event_id}/cancel", data={"csrf_token": client.csrf})
+        row = self.sql("SELECT status, cancelled_at FROM events WHERE event_id=%s", (event_id,), one=True)
+        self.assertEqual(row["status"], "cancelled")
+        self.assertIsNotNone(row["cancelled_at"])
+        client.post(f"/events/{event_id}/delete", data={"csrf_token": client.csrf})
+        self.assertIsNone(self.sql("SELECT 1 AS x FROM events WHERE event_id=%s", (event_id,), one=True))
+
+    def test_form_validation(self):
+        client = self.login(ORGANIZER)
+        start = self.db_now() - timedelta(days=1)
+        base = {"csrf_token": client.csrf, "title": "Past " + uuid4().hex[:8], "category_id": "1", "venue_id": "5",
+                "start_time": self.dt(start), "end_time": self.dt(start + timedelta(hours=1))}
+        self.assertEqual(client.post("/events/new", data=base).status_code, 400)                      # in the past
+        future = self.db_now() + timedelta(days=30)
+        bad_order = dict(base, start_time=self.dt(future), end_time=self.dt(future - timedelta(hours=1)))
+        self.assertEqual(client.post("/events/new", data=bad_order).status_code, 400)                 # end before start
+        self.assertEqual(client.post("/events/new", data=dict(base, title="   ")).status_code, 400)   # blank title
+        self.assertIsNone(self.sql("SELECT 1 AS x FROM events WHERE title=%s", (base["title"],), one=True))
+
+    def test_capacity_on_event_date(self):
+        client = self.login(ORGANIZER)
+        event_id, start = self.create_draft(client, venue_id=5)          # venue 5 holds 250
+        self.assertEqual(self.add_type(client, event_id, start, name="Big", quota=200).status_code, 302)
+        too_many = self.add_type(client, event_id, start, name="Extra", quota=100)
+        self.assertEqual(too_many.status_code, 400)
+        self.assertIn("at most 50", too_many.get_data(as_text=True))
+        # editing the quota above the capacity is refused too
+        type_id = self.sql("SELECT ticket_type_id FROM ticket_types WHERE event_id=%s", (event_id,), one=True)["ticket_type_id"]
+        response = client.post(f"/events/{event_id}/ticket-types/{type_id}/edit", data={
+            "csrf_token": client.csrf, "name": "Big", "price": "100.00", "quota": "300",
+            "sales_start": self.dt(self.db_now()), "sales_end": self.dt(start)})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.sql("SELECT quota FROM ticket_types WHERE ticket_type_id=%s", (type_id,), one=True)["quota"], 200)
+
+    def test_sales_must_end_by_event_start(self):
+        client = self.login(ORGANIZER)
+        event_id, start = self.create_draft(client)
+        response = client.post(f"/events/{event_id}/ticket-types", data={
+            "csrf_token": client.csrf, "name": "Late", "price": "10", "quota": "5",
+            "sales_start": self.dt(self.db_now()), "sales_end": self.dt(start + timedelta(hours=1))})
+        self.assertEqual(response.status_code, 400)
+
+    def test_sold_event_rules(self):
+        """Event 11 (organizer 9) has paid tickets."""
+        client = self.login(ORGANIZER_9)
+        before = self.sql("SELECT title, start_time, venue_id FROM events WHERE event_id=11", one=True)
+        self.addCleanup(self.run_sql, "UPDATE events SET title=%s WHERE event_id=11", (before["title"],))
+        moved = before["start_time"] + timedelta(days=1)
+        form = {"csrf_token": client.csrf, "title": before["title"], "description": "", "category_id": "1",
+                "venue_id": str(before["venue_id"]), "start_time": self.dt(moved),
+                "end_time": self.dt(moved + timedelta(hours=4))}
+        self.assertEqual(client.post("/events/11/edit", data=form).status_code, 400)            # reschedule refused
+        self.assertEqual(self.sql("SELECT start_time FROM events WHERE event_id=11", one=True)["start_time"], before["start_time"])
+        same = dict(form, title=before["title"] + " (edited)", start_time=self.dt(before["start_time"]),
+                    end_time=self.dt(self.sql("SELECT end_time FROM events WHERE event_id=11", one=True)["end_time"]))
+        self.assertEqual(client.post("/events/11/edit", data=same).status_code, 302)            # title only: allowed
+        # a ticket type with tickets cannot be edited or removed; the event cannot be deleted
+        client.post("/events/11/ticket-types/21/delete", data={"csrf_token": client.csrf})
+        self.assertIsNotNone(self.sql("SELECT 1 AS x FROM ticket_types WHERE ticket_type_id=21", one=True))
+        client.post("/events/11/delete", data={"csrf_token": client.csrf})
+        self.assertIsNotNone(self.sql("SELECT 1 AS x FROM events WHERE event_id=11", one=True))
+
+    def test_past_event_cannot_be_cancelled(self):
+        client = self.login(OTHER_ORGANIZER)                                # owns past event 10
+        client.post("/events/10/cancel", data={"csrf_token": client.csrf})
+        self.assertEqual(self.sql("SELECT status FROM events WHERE event_id=10", one=True)["status"], "published")
+        paid = self.sql("""SELECT COUNT(*) AS n FROM orders o JOIN tickets t ON t.order_id = o.order_id
+                           JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                           WHERE tt.event_id = 10 AND o.status = 'paid'""", one=True)["n"]
+        self.assertGreater(paid, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
