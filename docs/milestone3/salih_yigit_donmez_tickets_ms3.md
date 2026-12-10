@@ -1,0 +1,359 @@
+# Milestone 3: Ticketing module (orders, tickets)
+
+Responsible member: Salih Yiğit Dönmez (GitHub `yigitdonmez`) · FR-13 – FR-16, NFR-07, NFR-08 · branch `tickets`
+
+This is my part of the team's Milestone 3 report. Section numbers in brackets refer to the
+Milestone 3 template. Query numbers: Q-T1 … Q-T4 in my files are Q-16 … Q-19 in the team report.
+
+## 1. What was implemented
+
+| Part | Files |
+|---|---|
+| Tables and constraints [2, 3] | `sql/schema.sql` (orders, tickets) |
+| Sample data [4] | `sql/data.sql`, orders and tickets section, written by `scripts/generate_orders_data.py` |
+| Raw SQL scripts [6] | `sql/orders_crud.sql` (C/R/U/D demo with every rule), `sql/orders_queries.sql` (Q-16 … Q-19) |
+| Flask routes [7] | `app/tickets/routes.py` (blueprint `tickets`, prefix `/tickets`) |
+| Pages | `app/templates/tickets/` (index, order, buy, checkin_events, checkin, `_macros`) and the "My Tickets" link in `base.html` |
+| Tests | `tests/test_tickets_module.py` (58 tests) |
+
+## 2. Database implementation [2, 3]
+
+Both tables are implemented as approved in Milestone 2, with one change: `tickets.order_id` is now
+ON DELETE RESTRICT instead of CASCADE (section 5). Status: **Implemented**.
+
+```sql
+CREATE TABLE orders
+ (order_id        INT           AUTO_INCREMENT,
+  user_id         INT           NOT NULL,
+  payment_method  VARCHAR(20)   NOT NULL,
+  status          VARCHAR(20)   NOT NULL DEFAULT 'paid',
+  created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  cancelled_at    DATETIME,
+  PRIMARY KEY (order_id),
+  FOREIGN KEY (user_id) REFERENCES users (user_id)
+     ON DELETE RESTRICT,
+  CHECK (payment_method IN ('credit_card', 'debit_card', 'bank_transfer', 'free')),
+  CHECK (status IN ('paid', 'cancelled')),
+  CHECK ((status = 'paid'      AND cancelled_at IS NULL)
+      OR (status = 'cancelled' AND cancelled_at IS NOT NULL)),
+  CHECK (cancelled_at IS NULL OR cancelled_at >= created_at)
+ );
+
+CREATE TABLE tickets
+ (ticket_id       INT           AUTO_INCREMENT,
+  order_id        INT           NOT NULL,
+  ticket_type_id  INT           NOT NULL,
+  ticket_code     CHAR(12)      NOT NULL,
+  checked_in_at   DATETIME,
+  PRIMARY KEY (ticket_id),
+  UNIQUE (ticket_code),
+  -- RESTRICT: orders are cancelled, never deleted, so sales and check-in history stay
+  FOREIGN KEY (order_id) REFERENCES orders (order_id)
+     ON DELETE RESTRICT,
+  FOREIGN KEY (ticket_type_id) REFERENCES ticket_types (ticket_type_id)
+     ON DELETE RESTRICT,
+  CHECK (REGEXP_LIKE(ticket_code, '^[A-HJ-NP-Z2-9]{12}$', 'c'))
+ );
+```
+
+| Table / column | Key or constraint | Business rule |
+|---|---|---|
+| orders.order_id, tickets.ticket_id | PK, AUTO_INCREMENT | Surrogate keys. |
+| orders.user_id | FK → users, RESTRICT | Every order has one buyer. A user with orders is anonymized by the accounts module, not deleted, so purchase history and sales figures stay. |
+| orders.payment_method | CHECK IN (...) | Only the supported methods; there is no real payment (M1 scope). |
+| orders.status, cancelled_at | two CHECKs | A paid order has no cancel time; a cancelled order always has one, and it is not before the order time. |
+| tickets.order_id | FK → orders, **RESTRICT** | Orders are cancelled, never deleted (FR-15), so a ticket's history (sale, check-in) cannot be lost by a DELETE. |
+| tickets.ticket_type_id | FK → ticket_types, RESTRICT | A ticket type with sold tickets, and through it the event, cannot be deleted (FR-10, FR-11). |
+| tickets.ticket_code | UNIQUE + CHECK (12 characters, A–Z and 2–9 without O, I, 0, 1) | Every ticket has its own code, which cannot be guessed (NFR-08). Case-sensitive check (`'c'`). |
+| tickets.checked_in_at | NULL until the ticket is used | A ticket is admitted once (NFR-08). |
+
+Rules that need other tables or the current time cannot be CHECK constraints. They are enforced in
+the SQL of the routes, inside transactions (section 4):
+
+- Quota: tickets in paid orders never exceed the type's quota (NFR-07).
+- Sales period: a type can be bought only between `sales_start` and `sales_end`.
+- Event status: only published events that have not started; the organizer must be approved and active.
+- No buying tickets for your own event: organizers and admins may buy, but not for an event they organize.
+- One event per order, 1 – 10 tickets per order, and `'free'` only when the total is 0.
+- Cancel only before the event starts and only if no ticket of the order was used.
+- Check-in only by the event's own organizer, only for paid orders, and only from 3 hours before the start until the end of the event.
+
+### Constraint verification [3.3]
+
+From `tests/test_tickets_module.py` (`test_orders_constraints`, `test_ticket_code_format`,
+`test_tickets_constraints`, `test_history_cannot_be_deleted`). Each runs in a transaction on a
+throw-away copy and is rolled back.
+
+| Test | SQL | Expected | Actual |
+|---|---|---|---|
+| Unknown payment method | `INSERT INTO orders (...) VALUES (2, 'cash', 'paid', ...)` | rejected | 3819 Check constraint violated |
+| Unknown status | `... 'refunded' ...` | rejected | 3819 |
+| Paid with a cancel time | `status = 'paid', cancelled_at = <time>` | rejected | 3819 |
+| Cancelled without a time | `status = 'cancelled', cancelled_at = NULL` | rejected | 3819 |
+| Cancelled before it was placed | `cancelled_at < created_at` | rejected | 3819 |
+| Unknown buyer | `user_id = 99999` | rejected | 1452 FK fails |
+| No payment method | `payment_method = NULL` | rejected | 1048 Column cannot be null |
+| Valid cancelled order | `cancelled_at > created_at` | accepted | inserted |
+| Bad ticket codes | lower case, with O / I / 0 / 1, 11 characters, with a dash (7 cases) | rejected | 3819 for each |
+| 13-character code | `'ABCDEFGHJKMNP'` | rejected | 1406 Data too long |
+| Duplicate code | an existing code `NZXNAJ5UHMKE` | rejected | 1062 Duplicate entry |
+| Unknown order / ticket type | `order_id = 99999`, `ticket_type_id = 99999` | rejected | 1452 |
+| Delete an order with tickets | `DELETE FROM orders WHERE order_id = 1` | rejected | 1451 (RESTRICT), both tickets still there |
+| Delete a user with orders | `DELETE FROM users WHERE user_id = 2` | rejected | 1451 |
+| Delete a sold ticket type | `DELETE FROM ticket_types WHERE ticket_type_id = 21` | rejected | 1451 |
+| Delete an event with sold tickets | `DELETE FROM events WHERE event_id = 11` | rejected | 1451 |
+
+## 3. Sample data [4]
+
+| Table | Method | Inserted rows |
+|---|---|---|
+| orders | `scripts/generate_orders_data.py`, Python `random` with the fixed seed 150230051 | 40 (order_id 1 – 40) |
+| tickets | same script | 80 (ticket_id 1 – 80) |
+
+The script prints explicit `INSERT … VALUES` rows, which are pasted into the orders/tickets section
+of `data.sql`, so `data.sql` stays a plain SQL file. Because the seed is fixed, running it again gives
+exactly the same rows (checked: all 122 generated lines are in `data.sql`).
+
+```bash
+python scripts/generate_orders_data.py > orders.sql
+```
+
+What the data contains:
+
+- 40 orders by 31 different buyers: 35 paid, 5 cancelled. Payment methods: 27 credit card, 10 debit card,
+  3 bank transfer.
+- 1 – 4 tickets per order (11 × 1, 20 × 2, 7 × 3, 2 × 4); 4 orders mix two ticket types of the same event.
+- 5 events and 9 ticket types: event 10 (past, 20 tickets, 13 checked in) and events 11 – 14 (upcoming).
+  The VIP type of event 11 is sold out (10 / 10), so the "Sold out" state can be shown.
+- Order times are from 2026-09-06 to 2026-11-29.
+
+Consistency rules the data follows. Each is a separate test (`test_sample_data_rule`) and returns 0
+violating rows:
+
+- Buyers are only the active attendees 2 and 11 – 40 (README ID plan); every order is after the buyer signed up and not in the future.
+- Every order has at least one ticket, and all tickets of an order are for one event.
+- Tickets exist only for published events, and were bought inside the sales period, after the event was created and before it started.
+- Cancelled orders were cancelled before the event started.
+- Paid tickets never exceed a type's quota.
+- Check-ins only exist for tickets of paid orders, after the purchase, inside the check-in window.
+
+**Volume compared with Milestone 2.** M2 planned about 35,000 orders and 100,000 tickets for the
+performance tests of NFR-05. For M3 the team uses one small, consistent data set with a shared ID
+plan, so every module's demo rows fit together. The same script will be extended to generate the
+large volume for the M4 performance tests.
+
+## 4. Routes and the SQL they run [6, 7]
+
+All SQL is raw and parameterized with `%s` (NFR-06). Every POST form carries a CSRF token, which is
+checked in `protect_ticket_forms()`. Lists show 20 rows per page (NFR-05).
+
+| Route | Method | View function | FR | Who | DB operation | Status |
+|---|---|---|---|---|---|---|
+| `/tickets/` | GET | `index()` | FR-14 | logged-in user | Q-17: own orders, upcoming first, 20 per page | Implemented |
+| `/tickets/orders/<order_id>` | GET | `order()` | FR-14 | owner | one order + its ticket codes; 404 for another user's order | Implemented |
+| `/tickets/orders/<order_id>/cancel` | POST | `cancel()` | FR-15 | owner | transaction: conditional UPDATE `status = 'cancelled'` | Implemented |
+| `/tickets/buy/<event_id>` | GET | `buy()` | FR-12, FR-13 | logged-in user | ticket types with seats left (quota − paid tickets) and sales state | Implemented |
+| `/tickets/buy/<event_id>` | POST | `buy()` → `_place_order()` | FR-13, NFR-07, NFR-08 | logged-in user (not the event's organizer) | transaction: lock, check, INSERT order + tickets | Implemented |
+| `/tickets/checkin` | GET | `checkin_events()` | FR-16, FR-20 | approved organizer | own published events with check-in state + Q-16 (cancellations) | Implemented |
+| `/tickets/checkin/<event_id>` | GET | `checkin()` | FR-16 | that event's organizer | Q-18 (attendee list, codes masked) + entry count | Implemented |
+| `/tickets/checkin/<event_id>` | POST | `checkin()` → `_scan()` | FR-16, NFR-08 | that event's organizer | transaction: one conditional UPDATE `checked_in_at = NOW()` | Implemented |
+
+### Purchase transaction (FR-13, NFR-07)
+
+`_place_order()` runs everything in one transaction. Any failed rule raises an exception, the
+transaction is rolled back (`app/db.py`, `transaction()`), and no partial order remains.
+
+```python
+def _place_order(uid, event_id, items, method):
+    with _fresh_transaction() as cur:
+        event = _one(cur, LOCK_EVENT, (event_id,))          # 1. event row, FOR SHARE
+        if event is None or event["status"] == "draft":
+            abort(404)
+        if event["organizer_id"] == uid:
+            raise PurchaseError("You organize this event, so you cannot buy tickets for it.")
+        ...                                                  #    cancelled / started / organizer not active
+        cur.execute(LOCK_TYPES.format(marks=marks), ids)     # 2. ticket types, FOR UPDATE, in id order
+        if <a type is missing or belongs to another event>:
+            raise PurchaseError("All tickets of an order must be for this event. ...")
+        cur.execute(SOLD_COUNTS.format(marks=marks), ids)    # 3. sold seats, FOR SHARE (latest data)
+        for type_id in ids:                                  #    sales period and seats left
+            ...
+        cur.execute(INSERT_ORDER, (uid, method))             # 4. the order ...
+        for type_id in ids:
+            for _ in range(items[type_id]):
+                _insert_ticket(cur, order_id, type_id)       #    ... and one row per ticket
+        return order_id                                      # 5. COMMIT
+```
+
+```sql
+-- 2. lock the requested ticket types; a second buyer of the same type waits here
+SELECT ticket_type_id, event_id, name, price, quota,
+       (NOW() BETWEEN sales_start AND sales_end) AS on_sale
+FROM ticket_types
+WHERE ticket_type_id IN (%s, %s)
+ORDER BY ticket_type_id
+FOR UPDATE;
+
+-- 3. count the sold seats with a locking read
+SELECT t.ticket_type_id, COUNT(*) AS sold
+FROM tickets t
+JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+WHERE t.ticket_type_id IN (%s, %s)
+GROUP BY t.ticket_type_id
+FOR SHARE;
+```
+
+Two details matter for correctness:
+
+- **Fresh data.** Under InnoDB's REPEATABLE READ, a plain SELECT reads from the snapshot taken at the
+  first read of the transaction. A buyer who waited for the lock in step 2 could then count the seats
+  from an old snapshot and miss the tickets that the previous buyer just committed. The sold count is
+  therefore a locking read (`FOR SHARE`), which always sees the latest committed rows. For the same
+  reason, `_fresh_transaction()` commits the snapshot left open by the login check before the
+  transaction starts. A concurrency test showed overselling without these two steps, and none with them.
+- **Ticket codes (NFR-08).** `_new_code()` uses Python's `secrets` module: 12 characters from 32
+  symbols, 32¹² = 2⁶⁰ possible codes, unrelated to the ticket id. If a code is already used, the
+  UNIQUE constraint raises error 1062 and a new code is generated.
+
+Locks are always taken in the same order (event → ticket types → order → tickets) in purchase,
+cancel and check-in, so two requests cannot wait for each other. If MySQL still reports a deadlock
+or lock timeout (1213, 1205), the user sees "Please try again" instead of an error page.
+
+### Check-in (FR-16, NFR-08)
+
+One conditional UPDATE decides whether a ticket is admitted. It updates 1 row (admitted) or 0 rows
+(rejected); two staff members scanning the same code at once cannot both get 1, because the second
+UPDATE waits for the first one's row lock and then finds `checked_in_at` already set.
+
+```sql
+UPDATE tickets t
+JOIN orders o        ON o.order_id = t.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+SET t.checked_in_at = NOW()
+WHERE t.ticket_code = %s AND tt.event_id = %s
+  AND e.organizer_id = %s                                     -- only the event's own organizer
+  AND o.status = 'paid'                                       -- cancelled orders are not valid
+  AND t.checked_in_at IS NULL                                 -- only once
+  AND NOW() BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time   -- check-in window
+```
+
+If 0 rows changed, a second SELECT (with the same organizer filter) gives the reason: unknown code,
+order cancelled, already used at a given time, or check-in not open. Another organizer only ever sees
+"unknown code", so they learn nothing about other events' tickets.
+
+Application flow (FR-16): `POST /tickets/checkin/11` → `role_required("organizer")` → the profile must
+still be `approved` (else 403) → the event must belong to the session user (else 403; unknown event
+404) → `_scan()` normalizes the code (spaces and dashes removed, upper case) and checks its format →
+transaction: lock event, ticket type and order, conditional UPDATE → flash message → redirect to the
+same page (so a browser refresh does not scan again).
+
+### Cancel (FR-15)
+
+```sql
+UPDATE orders o
+SET o.status = 'cancelled', o.cancelled_at = NOW()
+WHERE o.order_id = %s AND o.user_id = %s AND o.status = 'paid'
+  AND NOT EXISTS (SELECT 1
+                  FROM tickets t
+                  JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                  JOIN events e        ON e.event_id = tt.event_id
+                  WHERE t.order_id = o.order_id
+                    AND (e.start_time <= NOW() OR t.checked_in_at IS NOT NULL))
+```
+
+The rows stay (logical delete). The seats are free again at once, because sold seats only count
+tickets of paid orders. No stored counter has to be updated.
+
+### Complex queries (Q-T1 … Q-T4 = report Q-16 … Q-19)
+
+| ID | Purpose | Techniques | Where it runs |
+|---|---|---|---|
+| Q-16 | Cancellation rate and refunded amount per event of an organizer (FR-15, FR-20) | 4-table LEFT JOIN, `COUNT(DISTINCT CASE …)`, `NULLIF` against division by zero, `COALESCE`, GROUP BY | `/tickets/checkin` (Cancellations table) |
+| Q-17 | A user's orders, upcoming and past, with ticket count and total (FR-14) | 4-table JOIN, COUNT, SUM, CASE on `start_time > NOW()`, GROUP BY | `/tickets/` |
+| Q-18 | Attendee list of an event, only for its organizer (FR-16) | 5-table JOIN with the paid filter in ON, ownership filter | `/tickets/checkin/<event_id>` |
+| Q-19 | Sold-out ticket types of upcoming events (FR-12, FR-13) | correlated subquery `quota <= (SELECT COUNT(*) …)` | `sql/orders_queries.sql`; on the buy page the same rule appears per type as "Sold out" |
+
+Expected results on the sample data (checked by `test_queries_file`): Q-16 gives event 10 with 10
+orders, 1 cancelled (10.0 %), ₺300.00 refunded; Q-17 for user 11 gives orders 2 (₺590) and 11 (₺700);
+Q-18 for event 10 gives 18 valid tickets, 13 checked in; Q-19 lists the VIP type of event 11.
+
+`sql/orders_crud.sql` runs the same SQL with session variables and shows every rule at work: a
+valid purchase, an order with two ticket types, a refused order mixing two events, a refused order
+for one's own event, a scan before the window opens (0 rows), a scan by another organizer (0 rows),
+the first scan (1 row) and the second scan (0 rows), and a refused cancel after check-in. It deletes
+its own rows at the end, so the data is unchanged.
+
+## 5. Changes since Milestone 2
+
+| Component | M2 design | Implemented | Reason |
+|---|---|---|---|
+| `tickets.order_id` | ON DELETE CASCADE | ON DELETE RESTRICT | Orders are never deleted (FR-15). With CASCADE, a mistaken `DELETE FROM orders` would also remove the tickets and their check-in history. Now the DBMS refuses it (1451). |
+| Who can buy | Attendees | Any active user (attendee, organizer, admin), but not for an event they organize | Organizers and admins also go to events. Buying tickets for one's own event would distort sales figures. |
+| Check-in conditions | Only `checked_in_at IS NULL` was written out | All conditions are in the UPDATE: own organizer, paid order, not used, inside the window | M2 feedback (−0.25): the paid and own-event conditions were not stated. |
+| Check-in window | Not defined | From 3 hours before the start until the end of the event | A ticket for next month's event should not be scannable today. |
+| Order size | Not limited | 1 – 10 tickets per order; `'free'` only when the total is 0 (set automatically) | Prevents one person from buying a whole quota in one request; keeps the payment method meaningful. |
+| Q-16 (Q-T1) | Remaining seats per ticket type | Cancellation rate and refunded amount per event | The old query repeated Q-11 (events module). |
+| Q-18 (Q-T3) | Attendee list + check-in rate per type | Attendee list only, filtered by the event's organizer | The check-in rate is Q-23 (organizer dashboard, social module). The organizer filter stops one organizer from reading another's attendee list. |
+| Attendee list | Full codes | Codes masked (`••••••••` + last 4 characters) | A code is enough to enter; anyone who sees the screen could otherwise use it. |
+| Sample data | ~35,000 orders | 40 orders, 80 tickets | Shared ID plan for M3; large volume in M4 (section 3). |
+
+## 6. Testing
+
+`python -m pytest tests/test_tickets_module.py -v` builds `data_menders_tickets_test` from
+`schema.sql` and `data.sql`, runs 58 tests (about 40 seconds) and drops the database at the end.
+It never touches `data_menders`. The route tests create their own events relative to `NOW()` (on sale,
+check-in open, draft, cancelled, another organizer's), so the results do not depend on the date.
+
+- **Constraints (10 tests):** the table in section 2.
+- **Sample data (15 tests):** the 14 consistency rules in section 3, and the expected shape (35 paid / 5 cancelled, 18 valid tickets for event 10 with 13 checked in, all 80 codes valid).
+- **SQL files (2 tests):** `orders_crud.sql` runs, every demo result is as expected, and `CHECKSUM TABLE orders, tickets` is the same before and after; `orders_queries.sql` returns the values in section 4.
+- **Routes (28 tests):**
+  - Guests are redirected to login; another user's order gives 404; POST without a CSRF token gives 403.
+  - An order with two ticket types gets unique, valid codes and lowers the seats left by the right amount; a free order is stored as `'free'`.
+  - 16 bad purchases are refused with no order created: other event's type, draft, unknown type, 11 tickets, 0, −1, "abc", 1.5, a non-ASCII digit, more than the seats left, sales not started, `'free'` for a paid ticket, missing or unknown payment method.
+  - The organizer cannot buy for their own event; another organizer and an admin can. Past, cancelled and suspended-organizer events cannot be bought.
+  - Cancel frees the seats and keeps the tickets; nobody can cancel another user's order; second cancel, cancel after the start and cancel after check-in are refused.
+  - Check-in: attendee and admin get 403, another organizer 403; lower case and spaces are accepted; used, cancelled, other-event, unknown and badly formatted codes and scans outside the window are refused; codes are masked in the list.
+- **Simultaneous requests (3 tests, NFR-07, NFR-08):**
+  - 7 buyers for the last 4 seats at the same moment: exactly 4 succeed, seats left = 0, never negative.
+  - 4 staff scan the same ticket at the same moment: 1 "checked in", 3 "already used".
+  - 24 purchases, cancels and scans on one event at once: no HTTP 500, and no cancelled order has a used ticket.
+
+The tests of the other modules (`test_accounts_module.py`, `test_social_module.py`, 26 tests) also
+pass with the RESTRICT change.
+
+## 7. Screenshots
+
+Taken from the running Flask app on a copy of the sample data. For T-9 and T-10 the start time of
+event 11 was moved to one hour from now in that copy, because check-in only opens 3 hours before an
+event and no sample event is in that window on the submission date.
+
+| Figure | Page | Shows | File |
+|---|---|---|---|
+| T-1 | `/tickets/buy/11` as an attendee (user 2) | Ticket types, seats left (from paid tickets), VIP "Sold out", 2 Standard + 1 Student chosen | `screenshots/tickets_buy.jpg` |
+| T-2 | Order page after buying | "Your tickets are booked", three 12-character codes, total ₺950.00 (computed) | `screenshots/tickets_order_booked.jpg` |
+| T-3 | `/tickets/` (Q-17) | Upcoming and past orders with ticket count and total | `screenshots/tickets_my_orders.jpg` |
+| T-4 | Refused purchase | 6 + 5 tickets: "An order can have at most 10 tickets", no order created | `screenshots/tickets_buy_refused.jpg` |
+| T-5 | Cancelled order | Cancel message, cancel time, code crossed out | `screenshots/tickets_order_cancelled.jpg` |
+| T-6 | `/tickets/buy/11` as its organizer (user 9) | "You organize this event", no order form | `screenshots/tickets_buy_own_event.jpg` |
+| T-7 | `/tickets/checkin` as organizer 4 (Q-16) | Own events with check-in state, Cancellations table: 10.0 %, ₺300.00 | `screenshots/tickets_checkin_events.jpg` |
+| T-8 | `/tickets/checkin/10` as organizer 4 (Q-18) | 13 / 18 checked in, attendee list with masked codes | `screenshots/tickets_attendees.jpg` |
+| T-9 | Scan of a valid code (event 11, user 9) | "checked in", 1 / 28, check-in time in the list | `screenshots/tickets_checkin_ok.jpg` |
+| T-10 | Same code scanned again | "already used at …", nothing changed | `screenshots/tickets_checkin_used.jpg` |
+
+## 8. Contribution [9]
+
+GitHub: `yigitdonmez`, branch `tickets`.
+
+Done in Milestone 3:
+- orders and tickets tables with the RESTRICT change, and the sample data with its generator script
+- `orders_crud.sql` and `orders_queries.sql`, rewritten for the new rules (one event per order, own-event check, check-in window, Q-16 and Q-18 changes)
+- the tickets blueprint: buying, my orders, order detail, cancel, check-in, attendee list, cancellation rates
+- concurrency fixes found by testing (locking reads for sold seats, fixed lock order, retry message)
+- `tests/test_tickets_module.py` (58 tests)
+
+Left for Milestone 4:
+- a "Buy tickets" button on the event page, once the events module is merged (the route `tickets.buy` is ready)
+- the large data volume and the performance tests (NFR-05)
+- page design improvements
