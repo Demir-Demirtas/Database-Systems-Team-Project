@@ -17,11 +17,15 @@ Routes (prefix /tickets)
 Rules (the same as in sql/orders_crud.sql):
   - Any active user can buy (attendee, organizer, admin), but not for an event they organize.
   - One order = one event, 1 to 10 tickets, 'free' only when the total is 0.
+  - One person holds at most 10 tickets (in paid orders) for an event, so the quota cannot be
+    bought up with many small orders.
+  - A buy form can be sent only once: a double click or a resent form does not book twice.
   - An order is cancelled, never deleted; then its seats are free again.
   - Check-in is open from 3 hours before the start until the end of the event.
 
 Locks are always taken in this order, like in the events and admin modules, so two
-requests cannot wait for each other (deadlock): event -> ticket types (by id) -> order -> tickets.
+requests cannot wait for each other (deadlock):
+buyer (users row, purchase only) -> event -> ticket types (by id) -> order -> tickets.
 """
 import re
 import secrets
@@ -38,6 +42,7 @@ bp = Blueprint("tickets", __name__)
 
 PAGE_SIZE = 20                       # NFR-05: lists are paginated at 20 items
 MAX_TICKETS_PER_ORDER = 10
+MAX_TICKETS_PER_EVENT = 10           # per person, over all their paid orders for the event
 PAYMENT_METHODS = {"credit_card": "Credit card", "debit_card": "Debit card",
                    "bank_transfer": "Bank transfer"}       # 'free' is set automatically
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"         # no O, I, 0, 1 (schema CHECK)
@@ -141,7 +146,14 @@ GROUP BY tt.ticket_type_id, tt.name, tt.price, tt.quota, tt.sales_start, tt.sale
 ORDER BY tt.price, tt.ticket_type_id"""
 
 # C (FR-13, NFR-07): the purchase transaction, step by step.
-# 1. Lock the event row (shared): an event cancel or edit waits until the purchase is done.
+# 1. Lock the buyer's row (exclusive). Two purchases of the same person (a double click, two
+#    tabs) then run one after the other. This is the first lock and comes before any plain read,
+#    so the read view of the transaction is made after the other purchase has committed, and
+#    step 3 sees its order without a locking read (a locking read on orders by user would also
+#    lock the index gaps next to other users' orders and could deadlock with their purchases).
+BUYER = "SELECT is_active FROM users WHERE user_id = %s FOR UPDATE"
+
+# 2. Lock the event row (shared): an event cancel or edit waits until the purchase is done.
 LOCK_EVENT = """SELECT e.event_id, e.organizer_id, e.status, (e.start_time > NOW()) AS upcoming,
        (op.status = 'approved' AND org.is_active = TRUE) AS organizer_ok
 FROM events e
@@ -150,9 +162,23 @@ JOIN users org             ON org.user_id = e.organizer_id
 WHERE e.event_id = %s
 FOR SHARE OF e"""
 
-BUYER = "SELECT is_active FROM users WHERE user_id = %s"
+# 3. The buyer's tickets for this event in paid orders, and their newest order for it (any status).
+BUYER_HOLDINGS = """SELECT COUNT(CASE WHEN o.status = 'paid' THEN 1 END) AS held,
+       MAX(o.order_id) AS last_order_id
+FROM orders o
+JOIN tickets t       ON t.order_id = o.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+WHERE o.user_id = %s AND tt.event_id = %s"""
 
-# 2. Lock the requested ticket types in id order. {marks} is only "%s, %s, …"; the ids are parameters.
+# The buy page: the buyer's tickets for the event, and their newest order id. The form sends the
+# id back; an order for this event with a higher id means the form was already used.
+BUYER_PAGE = """SELECT (SELECT COALESCE(MAX(order_id), 0) FROM orders WHERE user_id = %s) AS last_order_id,
+       (SELECT COUNT(*) FROM orders o
+        JOIN tickets t       ON t.order_id = o.order_id
+        JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+        WHERE o.user_id = %s AND o.status = 'paid' AND tt.event_id = %s) AS held"""
+
+# 4. Lock the requested ticket types in id order. {marks} is only "%s, %s, …"; the ids are parameters.
 LOCK_TYPES = """SELECT ticket_type_id, event_id, name, price, quota,
        (NOW() BETWEEN sales_start AND sales_end) AS on_sale
 FROM ticket_types
@@ -160,7 +186,7 @@ WHERE ticket_type_id IN ({marks})
 ORDER BY ticket_type_id
 FOR UPDATE"""
 
-# 3. Count the sold seats with a locking read (FOR SHARE). A locking read always sees the
+# 5. Count the sold seats with a locking read (FOR SHARE). A locking read always sees the
 #    latest committed rows; a plain SELECT could use the older snapshot of this transaction
 #    and miss tickets another buyer committed while we waited for the lock (overselling).
 SOLD_COUNTS = """SELECT t.ticket_type_id, COUNT(*) AS sold
@@ -170,7 +196,7 @@ WHERE t.ticket_type_id IN ({marks})
 GROUP BY t.ticket_type_id
 FOR SHARE"""
 
-# 4. Insert the order and one row per ticket.
+# 6. Insert the order and one row per ticket.
 INSERT_ORDER = "INSERT INTO orders (user_id, payment_method) VALUES (%s, %s)"
 INSERT_TICKET = "INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s)"
 
@@ -324,6 +350,10 @@ class PurchaseError(Exception):
     """A purchase rule failed; the message is shown to the buyer."""
 
 
+class AlreadyOrdered(Exception):
+    """The buy form was already sent once; args[0] is the order it created."""
+
+
 @contextmanager
 def _fresh_transaction():
     """A transaction that sees the latest committed data (NFR-07).
@@ -462,9 +492,20 @@ def _insert_ticket(cur, order_id, type_id):
     raise PurchaseError("The ticket codes could not be created. Please try again.")
 
 
-def _place_order(uid, event_id, items, method):
+def _read_form_marker(form):
+    """The buyer's newest order id when the buy page was opened (hidden field after_order)."""
+    value = form.get("after_order", "")
+    if not re.fullmatch(r"[0-9]{1,10}", value):
+        raise PurchaseError("This page is out of date. Please choose your tickets again.")
+    return int(value)
+
+
+def _place_order(uid, event_id, items, method, after_order):
     """FR-13 in one transaction; any failed rule rolls everything back (NFR-07)."""
     with _fresh_transaction() as cur:
+        buyer = _one(cur, BUYER, (uid,))
+        if buyer is None or not buyer["is_active"]:
+            abort(403)
         event = _one(cur, LOCK_EVENT, (event_id,))
         if event is None or event["status"] == "draft":
             abort(404)
@@ -476,9 +517,10 @@ def _place_order(uid, event_id, items, method):
             raise PurchaseError("This event has already started.")
         if not event["organizer_ok"]:
             raise PurchaseError("Tickets are not on sale because the organizer is not active.")
-        buyer = _one(cur, BUYER, (uid,))
-        if buyer is None or not buyer["is_active"]:
-            abort(403)
+
+        mine = _one(cur, BUYER_HOLDINGS, (uid, event_id))
+        if mine["last_order_id"] is not None and mine["last_order_id"] > after_order:
+            raise AlreadyOrdered(mine["last_order_id"])       # this form was already sent
 
         ids = sorted(items)
         marks = ", ".join(["%s"] * len(ids))
@@ -496,6 +538,10 @@ def _place_order(uid, event_id, items, method):
             left = t["quota"] - sold.get(type_id, 0)
             if items[type_id] > left:
                 raise PurchaseError(f"{t['name']}: only {max(left, 0)} seat(s) left.")
+        if mine["held"] + sum(items.values()) > MAX_TICKETS_PER_EVENT:
+            raise PurchaseError(
+                f"One person can have at most {MAX_TICKETS_PER_EVENT} tickets for an event. You already "
+                f"have {mine['held']}, so you can buy {max(MAX_TICKETS_PER_EVENT - mine['held'], 0)} more.")
 
         total = sum(types[type_id]["price"] * n for type_id, n in items.items())
         if total == 0:
@@ -518,7 +564,12 @@ def buy(event_id):
     if request.method == "POST":
         try:
             items = _read_quantities(request.form)
-            order_id = _place_order(uid, event_id, items, request.form.get("payment_method", ""))
+            after_order = _read_form_marker(request.form)
+            order_id = _place_order(uid, event_id, items, request.form.get("payment_method", ""), after_order)
+        except AlreadyOrdered as exc:
+            flash("This order was already placed, so it was not booked again. "
+                  "To buy more tickets, open the ticket page of the event again.", "info")
+            return redirect(url_for("tickets.order", order_id=exc.args[0]))
         except PurchaseError as exc:
             flash(str(exc), "warning")
         except Error as exc:
@@ -531,6 +582,8 @@ def buy(event_id):
     if event is None or event["status"] == "draft":
         abort(404)
     types = query(EVENT_TYPES, (event_id,))
+    mine = query(BUYER_PAGE, (uid, uid, event_id), one=True)
+    can_add = max(MAX_TICKETS_PER_EVENT - mine["held"], 0)
     if event["organizer_id"] == uid:
         blocked = "You organize this event, so you cannot buy tickets for it."
     elif event["status"] == "cancelled":
@@ -541,10 +594,15 @@ def buy(event_id):
         blocked = "Tickets are not on sale because the organizer is not active."
     elif not any(t["on_sale"] and t["remaining"] > 0 for t in types):
         blocked = "No tickets are on sale for this event at the moment."
+    elif can_add == 0:
+        blocked = (f"You already have {mine['held']} tickets for this event, "
+                   f"the most one person can have.")
     else:
         blocked = None
     return render_template("tickets/buy.html", event=event, types=types, blocked=blocked,
-                           form=request.form, max_tickets=MAX_TICKETS_PER_ORDER)
+                           form=request.form, held=mine["held"], after_order=mine["last_order_id"],
+                           max_tickets=min(MAX_TICKETS_PER_ORDER, can_add),
+                           per_event=MAX_TICKETS_PER_EVENT)
 
 
 # ---------------------------------------------------------------------------

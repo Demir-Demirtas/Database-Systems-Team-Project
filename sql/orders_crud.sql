@@ -63,10 +63,14 @@ GROUP BY tt.ticket_type_id, tt.name, tt.quota;
 --   and the buyer is not the organizer of the event, 1 to 10 tickets are
 --   asked for, the event is published and has not started, its organizer is
 --   still approved and active, the sales period is open, there are enough
---   seats, and 'free' is used only when the total is 0.
+--   seats, the buyer will not have more than 10 tickets for the event (in
+--   all their paid orders), and 'free' is used only when the total is 0.
+-- The buyer's own row is locked too, so two purchases of the same person
+-- (a double click) run one after the other and the second sees the first.
 -- In the app the codes are random (Python secrets); here they are fixed.
 SET @qty = 2;
 START TRANSACTION;
+SELECT user_id FROM users WHERE user_id = @buyer FOR UPDATE;
 SELECT ticket_type_id FROM ticket_types WHERE ticket_type_id = @tt FOR UPDATE;
 
 SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
@@ -75,6 +79,10 @@ SET @ok = (SELECT e.status = 'published' AND e.start_time > NOW()
               AND tt.quota - (SELECT COUNT(*) FROM tickets t
                               JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                               WHERE t.ticket_type_id = tt.ticket_type_id) >= @qty
+              AND (SELECT COUNT(*) FROM tickets t
+                   JOIN orders o         ON o.order_id = t.order_id AND o.status = 'paid'
+                   JOIN ticket_types tt2 ON tt2.ticket_type_id = t.ticket_type_id
+                   WHERE o.user_id = @buyer AND tt2.event_id = tt.event_id) + @qty <= 10
               AND (@pay = 'free') = (tt.price = 0)
            FROM ticket_types tt
            JOIN events e              ON e.event_id = tt.event_id
@@ -157,6 +165,7 @@ GROUP BY tt.ticket_type_id, tt.name, tt.quota;
 -- Every type must exist and belong to this event (one order = one event),
 -- and every type must pass the same checks as above.
 START TRANSACTION;
+SELECT user_id FROM users WHERE user_id = @buyer FOR UPDATE;
 SELECT ticket_type_id FROM ticket_types
 WHERE ticket_type_id IN (@tt, @tt2) ORDER BY ticket_type_id FOR UPDATE;
 
@@ -174,6 +183,10 @@ SET @ok = (SELECT COUNT(*) = 1 + (@tt2 IS NOT NULL)
            JOIN organizer_profiles op ON op.user_id = e.organizer_id
            JOIN users org             ON org.user_id = e.organizer_id
            WHERE tt.ticket_type_id IN (@tt, @tt2))
+      AND (SELECT COUNT(*) FROM tickets t
+           JOIN orders o        ON o.order_id = t.order_id AND o.status = 'paid'
+           JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+           WHERE o.user_id = @buyer AND tt.event_id = @event_id) + 2 <= 10
       AND (SELECT is_active = TRUE FROM users WHERE user_id = @buyer);
 
 INSERT INTO orders (user_id, payment_method)

@@ -9,10 +9,12 @@
   {{ event.venue }}, {{ event.address }}, {{ event.city }} · by {{ event.organization_name }}
 </p>
 
-{% if blocked %}<div class="alert alert-secondary">{{ blocked }}</div>{% endif %}
+{% if blocked %}<div class="alert alert-secondary">{{ blocked }}</div>
+{% elif held %}<p class="mb-3">You already have {{ held }} ticket{{ 's' if held != 1 }} for this event, so you can buy {{ per_event - held }} more.</p>{% endif %}
 
-<form method="post">
+<form method="post" id="tk-buy-form">
   <input type="hidden" name="csrf_token" value="{{ tickets_csrf_token() }}">
+  <input type="hidden" name="after_order" value="{{ after_order }}">
   <div class="table-responsive">
     <table class="table align-middle">
       <thead><tr><th>Type</th><th class="text-end">Price</th><th class="text-end">Seats left</th><th>Sales</th><th style="width: 7rem">Tickets</th></tr></thead>
@@ -59,11 +61,11 @@
         </select>
       </div>
       <div class="col-sm-6 col-lg-4 d-flex align-items-center gap-3">
-        <button type="submit" class="btn btn-primary">Buy tickets</button>
+        <button type="submit" class="btn btn-primary" id="tk-buy">Buy tickets</button>
         <span class="tk-total" id="tk-total" aria-live="polite"></span>
       </div>
     </div>
-    <p class="small text-body-secondary mt-2">Up to {{ max_tickets }} tickets per order, all for this event. No real payment is taken; free tickets need no payment method.</p>
+    <p class="small text-body-secondary mt-2">Up to {{ per_event }} tickets per person for this event. No real payment is taken; free tickets need no payment method.</p>
   {% endif %}
 </form>
 {% if not blocked %}
@@ -79,6 +81,11 @@
     }
     selects.forEach(function (s) { s.addEventListener("change", update); });
     update();
+
+    // One click sends the form once; the server also refuses a form that was already used.
+    var form = document.getElementById("tk-buy-form"), button = document.getElementById("tk-buy");
+    form.addEventListener("submit", function () { button.disabled = true; button.textContent = "Booking…"; });
+    window.addEventListener("pageshow", function () { button.disabled = false; button.textContent = "Buy tickets"; });
   })();
 </script>
 {% endif %}
