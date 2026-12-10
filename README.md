@@ -33,6 +33,7 @@ sql/
   generated_users_data.sql   optional extra users 41–3040 with organizer applications and profiles (demo only)
   generated_venues_data.sql  optional extra venues 11–200 and categories 9–12 (demo only)
   generated_events_data.sql  optional extra events 31–5030 and ticket types 61–10440 (demo only)
+  generated_orders_data.sql  optional extra orders 41–35040 and tickets 81–99707 (demo only)
   <module>_crud.sql  CRUD statements of each module, runnable in the MySQL client
   <module>_queries.sql  complex queries planned in Milestone 2
 scripts/
@@ -40,8 +41,10 @@ scripts/
   generate_users_data.py   writes sql/generated_users_data.sql
   generate_venues_data.py  writes sql/generated_venues_data.sql
   generate_events_data.py  writes sql/generated_events_data.sql
+  generate_orders_data.py  prints the orders/tickets section of sql/data.sql
+  generate_bulk_orders_data.py  writes sql/generated_orders_data.sql
   generate_social_data.py  rewrites the follows/favorites section of sql/data.sql (--output: bulk file)
-tests/               test_accounts_module.py, test_admin_*.py, test_social_module.py (see "Tests")
+tests/               test_accounts_module.py, test_admin_*.py, test_social_module.py, test_tickets_module.py (see "Tests")
 docs/
   milestone2/        per-member Milestone 2 documents
   milestone3/        ER diagram (er_diagram.png, drawn by make_er.py) and design notes
@@ -144,6 +147,8 @@ anonymized accounts; password `DemoPass123!`); load it first, right after `data.
 9–12; load it only into a demo database, after `data.sql`, never before running the tests.
 `sql/generated_events_data.sql` adds events 31–5030 and ticket types 61–10440 at those venues; load it
 after `generated_venues_data.sql`, also only into a demo database.
+`sql/generated_orders_data.sql` adds orders 41–35040 and tickets 81–99707 (buyers are the active
+generated users, only on the generated published events); load it last, after `generated_events_data.sql`.
 Every row must satisfy the constraints in `schema.sql`; check with a fresh load:
 
 ```bash
@@ -171,7 +176,8 @@ python tests/test_accounts_module.py      # accounts module, with a readable rep
 ```
 
 `test_accounts_module.py` builds its own database `data_menders_test` and drops it at the end;
-`test_social_module.py` does the same with `data_menders_social_test`.
+`test_social_module.py` does the same with `data_menders_social_test`, and `test_tickets_module.py`
+with `data_menders_tickets_test` (and `data_menders_tickets_bulk_test`, loaded with every generated file).
 The `test_admin_*.py` files use the database named in `.env`, loaded with `schema.sql` and `data.sql`.
 
 ## Git workflow
