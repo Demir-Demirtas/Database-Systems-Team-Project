@@ -46,7 +46,7 @@
           <form method="post" action="{{ url_for('auth.revoke_organizer', user_id=o.user_id) }}"
                 onsubmit="return confirm('Take the organizer role back from {{ o.full_name }}?')">
             <button class="btn btn-sm btn-outline-secondary">Revoke role</button></form>
-          {% else %}<span class="small text-body-secondary">has upcoming events</span>{% endif %}</td></tr>
+          {% else %}<span class="small text-body-secondary">has upcoming or ongoing events</span>{% endif %}</td></tr>
   {% else %}
     <tr><td colspan="5" class="text-body-secondary">No approved organizers.</td></tr>
   {% endfor %}

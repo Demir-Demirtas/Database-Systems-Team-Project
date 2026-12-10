@@ -124,7 +124,7 @@ CAN_HARD_DELETE = (
 )
 UPCOMING_EVENTS = (
     "SELECT COUNT(*) AS n FROM events "
-    "WHERE organizer_id = %s AND status = 'published' AND start_time > NOW()"
+    "WHERE organizer_id = %s AND status = 'published' AND end_time > NOW()"
 )
 UPCOMING_PAID_ORDERS = (
     "SELECT COUNT(DISTINCT o.order_id) AS n FROM orders o "
@@ -212,7 +212,7 @@ def _check_can_leave(uid):
     if session.get("role") == "admin":
         return "Administrator accounts cannot be closed from this page."
     if query(UPCOMING_EVENTS, (uid,), one=True)["n"] > 0:
-        return "You still have upcoming published events. Cancel them first."
+        return "You still have upcoming or ongoing published events. Cancel them or wait until they end."
     if query(UPCOMING_PAID_ORDERS, (uid,), one=True)["n"] > 0:
         # the seats would stay taken by an account that can no longer show its ticket codes
         return "You have paid orders for upcoming events. Cancel them under My tickets first."
@@ -299,7 +299,11 @@ def organizer_apply():
         elif query("SELECT 1 FROM organizer_profiles WHERE organization_name = %s AND user_id <> %s",
                    (form["organization_name"], uid), one=True):
             errors["organization_name"] = "Another organizer already uses this name."
-        if form["website"] and not re.match(r"^https?://\S+$", form["website"]):
+        if len(form["description"]) > 2000:
+            errors["description"] = "The description can be at most 2,000 characters."
+        if len(form["website"]) > 255:
+            errors["website"] = "The website address can be at most 255 characters."
+        elif form["website"] and not re.match(r"^https?://\S+$", form["website"]):
             errors["website"] = "Website must start with http:// or https://."
         if form["contact_phone"] and not re.match(r"^\+?[0-9 ()-]{7,20}$", form["contact_phone"]):
             errors["contact_phone"] = "Enter a valid phone number."
@@ -346,7 +350,7 @@ def applications():
     organizers = query(
         "SELECT op.user_id, op.organization_name, op.approved_at, u.full_name, u.email, "
         "       (SELECT COUNT(*) FROM events e WHERE e.organizer_id = op.user_id "
-        "        AND e.status = 'published' AND e.start_time > NOW()) AS upcoming_events "
+        "        AND e.status = 'published' AND e.end_time > NOW()) AS upcoming_events "
         "FROM organizer_profiles op JOIN users u ON u.user_id = op.user_id "
         "WHERE op.status = 'approved' ORDER BY op.organization_name")
     reviewed = query(
@@ -409,7 +413,7 @@ def revoke_organizer(user_id):
             "UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
             "WHERE user_id = %s AND status = 'approved' "
             "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = %s "
-            "                AND e.status = 'published' AND e.start_time > NOW())",
+            "                AND e.status = 'published' AND e.end_time > NOW())",
             (user_id, user_id))
         changed = cur.rowcount
         if changed:
@@ -417,5 +421,5 @@ def revoke_organizer(user_id):
     if changed:
         flash("The organizer role has been revoked.", "success")
     else:
-        flash("Not revoked: the organizer has upcoming published events or is not an approved organizer.", "danger")
+        flash("Not revoked: the organizer has upcoming or ongoing published events, or is not an approved organizer.", "danger")
     return redirect(url_for("auth.applications"))
