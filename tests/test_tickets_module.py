@@ -236,10 +236,18 @@ def csrf(client, path):
     return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
 
 
-def buy_types(client, event_id, token, items, payment="credit_card"):
-    """items: {ticket_type_id: quantity as text}."""
+def form_marker(client, event_id):
+    """The hidden after_order field of the buy page ("0" when the page is not shown)."""
+    found = re.search(r'name="after_order" value="(\d+)"', client.get(f"/tickets/buy/{event_id}").get_data(as_text=True))
+    return found.group(1) if found else "0"
+
+
+def buy_types(client, event_id, token, items, payment="credit_card", marker=None):
+    """items: {ticket_type_id: quantity as text}. Like a browser, it opens the buy page first
+    (for its after_order field) unless a marker is given, e.g. to send the same form twice."""
     data = {f"qty_{k}": v for k, v in items.items()}
-    data.update(csrf_token=token, payment_method=payment)
+    data.update(csrf_token=token, payment_method=payment,
+                after_order=form_marker(client, event_id) if marker is None else marker)
     return client.post(f"/tickets/buy/{event_id}", data=data, follow_redirects=True)
 
 
@@ -342,6 +350,11 @@ DATA_RULES = {
         " JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id"
         " JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'"
         " GROUP BY tt.ticket_type_id, tt.quota HAVING COUNT(*) > tt.quota) x",
+    "at most 10 paid tickets per person for an event":
+        "SELECT COUNT(*) FROM (SELECT o.user_id, tt.event_id FROM orders o"
+        " JOIN tickets t ON t.order_id = o.order_id AND o.status = 'paid'"
+        " JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id"
+        " GROUP BY o.user_id, tt.event_id HAVING COUNT(*) > 10) x",
     "check-in only on paid tickets":
         "SELECT COUNT(*) FROM tickets t JOIN orders o ON o.order_id = t.order_id"
         " WHERE t.checked_in_at IS NOT NULL AND o.status <> 'paid'",
@@ -357,6 +370,83 @@ DATA_RULES = {
 def test_sample_data_rule(cur, rule):
     cur.execute(DATA_RULES[rule])
     assert cur.fetchone()[0] == 0, rule
+
+
+# ---------------------------------------------------------------- 2b. bulk data (generated files)
+BULK_DB = "data_menders_tickets_bulk_test"
+BULK_FILES = ("data.sql", "generated_users_data.sql", "generated_venues_data.sql",
+              "generated_events_data.sql", "generated_orders_data.sql")
+BULK = "o.order_id > 40"        # the rows of sql/generated_orders_data.sql
+# The same rules as for the sample data, on the bulk rows (the first three are about the small ID plan).
+BULK_RULES = {name: sql.replace(SEED, BULK) for name, sql in list(DATA_RULES.items())[3:]}
+BULK_RULES.update({
+    "buyers are active generated users, not the event's organizer":
+        f"SELECT COUNT(*) FROM orders o JOIN users u ON u.user_id = o.user_id"
+        f" JOIN tickets t ON t.order_id = o.order_id JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id"
+        f" JOIN events e ON e.event_id = tt.event_id WHERE {BULK} AND (u.user_id < 41 OR u.is_active = FALSE"
+        " OR u.deleted_at IS NOT NULL OR u.role = 'admin' OR e.organizer_id = u.user_id)",
+    "'free' exactly when the order total is 0":
+        f"SELECT COUNT(*) FROM (SELECT o.order_id, o.payment_method, SUM(tt.price) AS total FROM orders o"
+        f" JOIN tickets t ON t.order_id = o.order_id JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id"
+        f" WHERE {BULK} GROUP BY o.order_id, o.payment_method HAVING (o.payment_method = 'free') <> (total = 0)) x",
+    "1 to 4 tickets per order":
+        f"SELECT COUNT(*) FROM (SELECT o.order_id FROM orders o JOIN tickets t ON t.order_id = o.order_id"
+        f" WHERE {BULK} GROUP BY o.order_id HAVING COUNT(*) NOT BETWEEN 1 AND 4) x",
+    "only the generated events":
+        f"SELECT COUNT(*) FROM orders o JOIN tickets t ON t.order_id = o.order_id"
+        f" JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id WHERE {BULK} AND tt.event_id < 31",
+})
+
+
+def _load_file(cur, name):
+    """Run a big generated file statement by statement (its statements end with ';' at a line end)."""
+    with open(os.path.join(ROOT, "sql", name), encoding="utf-8") as f:
+        text = f.read().replace("data_menders", BULK_DB)
+    for stmt in re.split(r";\s*\n", text):
+        stmt = "\n".join(line for line in stmt.splitlines() if not line.lstrip().startswith("--")).strip()
+        if stmt:
+            cur.execute(stmt)
+
+
+@pytest.fixture(scope="module")
+def bulk(db):
+    if not os.path.exists(os.path.join(ROOT, "sql", "generated_orders_data.sql")):
+        pytest.skip("sql/generated_orders_data.sql is not generated.")
+    conn = connect()
+    cur = conn.cursor()
+    cur.execute(f"DROP DATABASE IF EXISTS {BULK_DB}")
+    for stmt in statements(sql_file("schema.sql").replace(TEST_DB, BULK_DB)):
+        cur.execute(stmt)
+    cur.execute(f"USE {BULK_DB}")
+    for stmt in statements(sql_file("data.sql").replace(TEST_DB, BULK_DB)):
+        cur.execute(stmt)
+    for name in BULK_FILES[1:]:
+        _load_file(cur, name)
+    yield cur
+    cur.execute(f"DROP DATABASE IF EXISTS {BULK_DB}")
+    conn.close()
+
+
+@pytest.mark.parametrize("rule", list(BULK_RULES))
+def test_bulk_data_rule(bulk, rule):
+    bulk.execute(BULK_RULES[rule])
+    assert bulk.fetchone()[0] == 0, rule
+
+
+def test_bulk_data_volume(bulk):
+    """The Milestone 2 plan: ~35,000 orders, ~100,000 tickets, ~7 % cancelled, ~85 % of past tickets used."""
+    bulk.execute(f"""SELECT COUNT(*), SUM(o.status = 'cancelled') FROM orders o WHERE {BULK}""")
+    orders, cancelled = bulk.fetchone()
+    bulk.execute(f"""SELECT COUNT(*),
+                            SUM(o.status = 'paid' AND e.start_time < '2026-12-09 18:00'),
+                            SUM(t.checked_in_at IS NOT NULL)
+                     FROM tickets t JOIN orders o ON o.order_id = t.order_id
+                     JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                     JOIN events e ON e.event_id = tt.event_id WHERE {BULK}""")
+    tickets, past_paid, checked_in = bulk.fetchone()
+    assert orders == 35000 and 95000 <= tickets <= 105000, (orders, tickets)
+    assert 0.05 <= cancelled / orders <= 0.09, cancelled
+    assert 0.80 <= checked_in / past_paid <= 0.90, (checked_in, past_paid)
 
 
 def test_sample_data_shape(cur):
@@ -518,6 +608,42 @@ def test_who_can_buy(app, fx):
         assert "Your tickets are booked" in text_of(r), uid
 
 
+def test_a_buy_form_books_only_once(app, fx):
+    c = login(app, 23)
+    token, marker = csrf(c, f"/tickets/buy/{fx['SALE']}"), form_marker(c, fx["SALE"])
+    n = order_count()
+    first = buy_types(c, fx["SALE"], token, {fx["STD"]: "1"}, marker=marker)
+    again = buy_types(c, fx["SALE"], token, {fx["STD"]: "1"}, marker=marker)          # the same form sent again
+    assert "Your tickets are booked" in text_of(first)
+    assert "already placed" in text_of(again) and order_count() == n + 1
+    assert again.request.path == f"/tickets/orders/{last_order(23)}", "shows the order of the first send"
+    assert "Your tickets are booked" in text_of(buy_types(c, fx["SALE"], token, {fx["STD"]: "1"})), \
+        "the page opened again can buy more"
+    r = c.post(f"/tickets/buy/{fx['SALE']}", data={"csrf_token": token, f"qty_{fx['STD']}": "1",
+                                                    "payment_method": "credit_card"}, follow_redirects=True)
+    assert "out of date" in text_of(r) and order_count() == n + 2, "a form without the field is refused"
+
+
+def test_one_person_has_at_most_10_tickets_for_an_event(app, fx):
+    c = login(app, 25)
+    token = csrf(c, f"/tickets/buy/{fx['SALE']}")
+    assert "Your tickets are booked" in text_of(buy_types(c, fx["SALE"], token, {fx["STD"]: "4", fx["FREE"]: "3"}))
+    n = order_count()
+    r = buy_types(c, fx["SALE"], token, {fx["STD"]: "4"})
+    assert "at most 10 tickets for an event" in text_of(r) and "buy 3 more" in text_of(r) and order_count() == n
+    assert "You already have 7 tickets for this event" in c.get(f"/tickets/buy/{fx['SALE']}").get_data(as_text=True)
+    assert "Your tickets are booked" in text_of(buy_types(c, fx["SALE"], token, {fx["FREE"]: "3"}))
+
+    page = c.get(f"/tickets/buy/{fx['SALE']}").get_data(as_text=True)
+    assert "the most one person can have" in page and "Buy tickets</button>" not in page
+    assert "at most 10" in text_of(buy_types(c, fx["SALE"], token, {fx["FREE"]: "1"}))
+    c.post(f"/tickets/orders/{last_order(25)}/cancel", data={"csrf_token": token})
+    assert "Your tickets are booked" in text_of(buy_types(c, fx["SALE"], token, {fx["FREE"]: "1"})), \
+        "a cancelled order does not count"
+    assert "Your tickets are booked" in text_of(buy_types(c, fx["OTHER"], token, {fx["OTHER_T"]: "5"})), \
+        "the limit is per event"
+
+
 def test_events_that_cannot_be_bought(app, fx):
     c = login(app, 2)
     token = csrf(c, f"/tickets/buy/{fx['SALE']}")
@@ -644,6 +770,20 @@ def test_last_seats_are_not_sold_twice(app, fx):
     assert all(r.status_code == 200 for r in responses)
     assert sum("Your tickets are booked" in text_of(r) for r in responses) == seats
     assert remaining(fx["RACE"]) == 0, "sold out, not oversold"
+
+
+def test_double_click_books_once(app, fx):
+    """The same form sent three times at once (a double click, from three sessions of one user)."""
+    clients = [login(app, 24) for _ in range(3)]
+    tokens = [csrf(c, f"/tickets/buy/{fx['SALE']}") for c in clients]
+    marker = form_marker(clients[0], fx["SALE"])
+    n = order_count()
+    responses = _together([lambda c=c, t=t: buy_types(c, fx["SALE"], t, {fx["STD"]: "2"}, marker=marker)
+                           for c, t in zip(clients, tokens)])
+    results = [text_of(r) for r in responses]
+    assert order_count() == n + 1, results
+    assert sum("Your tickets are booked" in m for m in results) == 1, results
+    assert sum("already placed" in m for m in results) == 2, results
 
 
 def test_simultaneous_scans_admit_once(app, fx):

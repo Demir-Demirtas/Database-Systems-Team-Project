@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% from "tickets/_macros.html" import checkin_badge, pager with context %}
+{% from "tickets/_macros.html" import styles, checkin_badge, pager with context %}
 {% block title %}Check-in · {{ event.title }}{% endblock %}
 {% block content %}
+{{ styles() }}
 <a class="btn btn-link px-0 mb-2" href="{{ url_for('tickets.checkin_events') }}">&larr; My events</a>
 <h1 class="h3 mb-1">{{ event.title }}</h1>
 <p class="text-body-secondary mb-3">
@@ -13,36 +14,39 @@
   <div class="alert alert-secondary">Check-in opens at {{ event.checkin_opens|tickets_dt }}.</div>
 {% endif %}
 
-<form method="post" class="row g-2 align-items-end mb-4" autocomplete="off">
+<form method="post" class="tk-door-form mb-4" autocomplete="off">
   <input type="hidden" name="csrf_token" value="{{ tickets_csrf_token() }}">
-  <div class="col-sm-8 col-lg-5">
-    <label class="form-label" for="code">Ticket code</label>
-    <input class="form-control form-control-lg font-monospace text-uppercase" id="code" name="code"
-           maxlength="20" placeholder="12-character code" required autofocus>
+  <label class="form-label" for="code">Ticket code</label>
+  <div class="d-flex flex-wrap gap-2">
+    <input class="form-control tk-door-input" id="code" name="code" maxlength="20"
+           placeholder="12-character code" autocapitalize="characters" spellcheck="false" required autofocus>
+    <button type="submit" class="btn btn-primary btn-lg px-4">Check in</button>
   </div>
-  <div class="col-sm-4 col-lg-2">
-    <button type="submit" class="btn btn-primary btn-lg w-100">Check in</button>
-  </div>
+  <div class="form-text">Spaces and lower case are fine.</div>
 </form>
 
-<p class="mb-4">
-  <span class="fs-5 fw-semibold">{{ counts.checked_in }} / {{ counts.sold }}</span> valid tickets checked in.
-  <a class="small ms-2" href="{{ url_for('social.dashboard') }}">Check-in rate per ticket type on the dashboard</a>
-</p>
+{% set share = (100 * counts.checked_in / counts.sold)|round(1) if counts.sold else 0 %}
+<div class="tk-count">
+  <span class="tk-count-num">{{ counts.checked_in }} / {{ counts.sold }}</span>
+  <span>valid tickets checked in</span>
+  <a class="small" href="{{ url_for('social.dashboard') }}">Check-in rate per ticket type on the dashboard</a>
+</div>
+<div class="tk-meter" role="progressbar" aria-label="Checked in" aria-valuemin="0" aria-valuemax="{{ counts.sold }}"
+     aria-valuenow="{{ counts.checked_in }}"><span style="width: {{ share }}%"></span></div>
 
 <h2 class="h5">Attendees</h2>
 {% if attendees %}
   <div class="table-responsive">
     <table class="table table-sm align-middle">
-      <thead><tr><th>Name</th><th>E-mail</th><th>Type</th><th>Code</th><th>Checked in</th></tr></thead>
+      <thead><tr><th>Name</th><th class="d-none d-md-table-cell">E-mail</th><th>Type</th><th>Code</th><th>Checked in</th></tr></thead>
       <tbody>
         {% for a in attendees %}
           <tr>
             <td>{{ a.full_name }}</td>
-            <td class="small">{{ a.email }}</td>
+            <td class="small d-none d-md-table-cell">{{ a.email }}</td>
             <td>{{ a.ticket_type }}</td>
             {# Only the end of the code is shown, so the list cannot be used to get people in (NFR-08). #}
-            <td><code>••••••••{{ a.ticket_code[-4:] }}</code></td>
+            <td class="tk-masked">••••••••{{ a.ticket_code[-4:] }}</td>
             <td>{% if a.checked_in_at %}{{ a.checked_in_at|tickets_dt }}{% else %}<span class="text-body-secondary">—</span>{% endif %}</td>
           </tr>
         {% endfor %}

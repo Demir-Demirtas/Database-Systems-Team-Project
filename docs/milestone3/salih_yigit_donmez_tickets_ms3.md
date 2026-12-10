@@ -10,11 +10,11 @@ Milestone 3 template. Query numbers: Q-T1 … Q-T4 in my files are Q-16 … Q-19
 | Part | Files |
 |---|---|
 | Tables and constraints [2, 3] | `sql/schema.sql` (orders, tickets) |
-| Sample data [4] | `sql/data.sql`, orders and tickets section, written by `scripts/generate_orders_data.py` |
+| Sample data [4] | `sql/data.sql`, orders and tickets section, written by `scripts/generate_orders_data.py`; the M2 volume (35,000 orders, ~100,000 tickets) in `sql/generated_orders_data.sql`, written by `scripts/generate_bulk_orders_data.py` |
 | Raw SQL scripts [6] | `sql/orders_crud.sql` (C/R/U/D demo with every rule), `sql/orders_queries.sql` (Q-16 … Q-19) |
 | Flask routes [7] | `app/tickets/routes.py` (blueprint `tickets`, prefix `/tickets`) |
 | Pages | `app/templates/tickets/` (index, order, buy, checkin_events, checkin, `_macros`) and the "My Tickets" link in `base.html` |
-| Tests | `tests/test_tickets_module.py` (58 tests) |
+| Tests | `tests/test_tickets_module.py` (79 tests) |
 
 ## 2. Database implementation [2, 3]
 
@@ -75,6 +75,8 @@ the SQL of the routes, inside transactions (section 4):
 - Event status: only published events that have not started; the organizer must be approved and active.
 - No buying tickets for your own event: organizers and admins may buy, but not for an event they organize.
 - One event per order, 1 – 10 tickets per order, and `'free'` only when the total is 0.
+- One person holds at most 10 tickets (in paid orders) for an event, so a quota cannot be bought up with many small orders.
+- A buy form books only once: a double click or a form sent again does not create a second order.
 - Cancel only before the event starts and only if no ticket of the order was used.
 - Check-in only by the event's own organizer, only for paid orders, and only from 3 hours before the start until the end of the event.
 
@@ -146,11 +148,53 @@ violating rows:
 - Cancelled orders were cancelled before the event started.
 - Paid tickets never exceed a type's quota.
 - Check-ins only exist for tickets of paid orders, after the purchase, inside the check-in window.
+- Nobody holds more than 10 paid tickets for one event.
 
-**Volume compared with Milestone 2.** M2 planned about 35,000 orders and 100,000 tickets for the
-performance tests of NFR-05. For M3 the team uses one small, consistent data set with a shared ID
-plan, so every module's demo rows fit together. The same script will be extended to generate the
-large volume for the M4 performance tests.
+### Bulk data: the Milestone 2 volume
+
+`data.sql` stays small, so every module's demo rows fit the shared ID plan and the tests stay fast.
+The volume planned in M2 for NFR-05 is a separate file, like the other members' bulk files. It is
+loaded only into a demo database, after their files, because it uses their users and events:
+
+```bash
+python scripts/generate_bulk_orders_data.py        # writes sql/generated_orders_data.sql
+mysql -u root -p data_menders < sql/generated_orders_data.sql
+```
+
+| Table | Method | Inserted rows |
+|---|---|---|
+| orders | `scripts/generate_bulk_orders_data.py`, fixed seed 150230051, no database connection needed | 35,000 (order_id 41 – 35,040), 2,487 cancelled (7.1 %) |
+| tickets | same script | 99,627 (ticket_id 81 – 99,707), 48,635 checked in |
+
+The script reads the users from `generated_users_data.sql` and the events and ticket types from
+`generated_events_data.sql`, so its rows always match them. It uses only the generated rows (users
+41 and up, events 31 and up), so `data.sql` is not affected. Every row follows the rules of the
+sample data above, and also:
+
+- Buyers are active, not deleted users (attendees and organizers), never the event's own organizer.
+- 1 – 4 tickets per order, a fifth of the orders mix two types of the event; `'free'` exactly when the total is 0.
+- Order times are inside the sales period of every type of the order, before the event and before
+  the cut-off 2026-12-09 18:00 that all generated files use.
+- About 85 % of the paid tickets of events that already took place are checked in.
+
+M2 said "1 – 4 tickets per order, mostly 1 or 2" and "~100,000 tickets". With 35,000 orders these do
+not fit together (mostly 1 or 2 gives about 65,000 tickets), so the mix was changed to 15 % / 20 % /
+30 % / 35 % for 1 / 2 / 3 / 4 tickets to reach the ticket volume that NFR-05 asks for.
+
+The test `test_bulk_data_rule` loads all generated files into a throw-away database and runs the
+rules on the 35,000 orders (17 tests, section 6). The queries of the module were timed on that
+database (MySQL 8.4, laptop, best of 3 runs; the busiest user, event and organizer):
+
+| Query | Time |
+|---|---|
+| My orders, Q-17 (user with the most orders) | 3 ms |
+| Ticket types and seats left of an event | 7 ms |
+| Attendee list, Q-18 (event with the most tickets) | 13 ms |
+| Cancellations per event, Q-16 (organizer with ~1,250 events) | 280 ms |
+| Check-in result of one code | 1 ms |
+
+Every ticketing page opened in under 0.4 s with the Flask app on that database, and a purchase
+worked as usual (NFR-05: under 1 second).
 
 ## 4. Routes and the SQL they run [6, 7]
 
@@ -174,29 +218,36 @@ checked in `protect_ticket_forms()`. Lists show 20 rows per page (NFR-05).
 transaction is rolled back (`app/db.py`, `transaction()`), and no partial order remains.
 
 ```python
-def _place_order(uid, event_id, items, method):
+def _place_order(uid, event_id, items, method, after_order):
     with _fresh_transaction() as cur:
-        event = _one(cur, LOCK_EVENT, (event_id,))          # 1. event row, FOR SHARE
+        buyer = _one(cur, BUYER, (uid,))                     # 1. buyer's users row, FOR UPDATE
+        ...                                                  #    inactive account: 403
+        event = _one(cur, LOCK_EVENT, (event_id,))          # 2. event row, FOR SHARE
         if event is None or event["status"] == "draft":
             abort(404)
         if event["organizer_id"] == uid:
             raise PurchaseError("You organize this event, so you cannot buy tickets for it.")
         ...                                                  #    cancelled / started / organizer not active
-        cur.execute(LOCK_TYPES.format(marks=marks), ids)     # 2. ticket types, FOR UPDATE, in id order
+        mine = _one(cur, BUYER_HOLDINGS, (uid, event_id))    # 3. buyer's paid tickets and newest order
+        if mine["last_order_id"] is not None and mine["last_order_id"] > after_order:
+            raise AlreadyOrdered(mine["last_order_id"])      #    this form was already sent
+        cur.execute(LOCK_TYPES.format(marks=marks), ids)     # 4. ticket types, FOR UPDATE, in id order
         if <a type is missing or belongs to another event>:
             raise PurchaseError("All tickets of an order must be for this event. ...")
-        cur.execute(SOLD_COUNTS.format(marks=marks), ids)    # 3. sold seats, FOR SHARE (latest data)
+        cur.execute(SOLD_COUNTS.format(marks=marks), ids)    # 5. sold seats, FOR SHARE (latest data)
         for type_id in ids:                                  #    sales period and seats left
             ...
-        cur.execute(INSERT_ORDER, (uid, method))             # 4. the order ...
+        if mine["held"] + sum(items.values()) > MAX_TICKETS_PER_EVENT:
+            raise PurchaseError("One person can have at most 10 tickets for an event. ...")
+        cur.execute(INSERT_ORDER, (uid, method))             # 6. the order ...
         for type_id in ids:
             for _ in range(items[type_id]):
                 _insert_ticket(cur, order_id, type_id)       #    ... and one row per ticket
-        return order_id                                      # 5. COMMIT
+        return order_id                                      # 7. COMMIT
 ```
 
 ```sql
--- 2. lock the requested ticket types; a second buyer of the same type waits here
+-- 4. lock the requested ticket types; a second buyer of the same type waits here
 SELECT ticket_type_id, event_id, name, price, quota,
        (NOW() BETWEEN sales_start AND sales_end) AS on_sale
 FROM ticket_types
@@ -204,7 +255,7 @@ WHERE ticket_type_id IN (%s, %s)
 ORDER BY ticket_type_id
 FOR UPDATE;
 
--- 3. count the sold seats with a locking read
+-- 5. count the sold seats with a locking read
 SELECT t.ticket_type_id, COUNT(*) AS sold
 FROM tickets t
 JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
@@ -213,20 +264,34 @@ GROUP BY t.ticket_type_id
 FOR SHARE;
 ```
 
-Two details matter for correctness:
+These details matter for correctness:
 
 - **Fresh data.** Under InnoDB's REPEATABLE READ, a plain SELECT reads from the snapshot taken at the
-  first read of the transaction. A buyer who waited for the lock in step 2 could then count the seats
+  first read of the transaction. A buyer who waited for the lock in step 4 could then count the seats
   from an old snapshot and miss the tickets that the previous buyer just committed. The sold count is
   therefore a locking read (`FOR SHARE`), which always sees the latest committed rows. For the same
   reason, `_fresh_transaction()` commits the snapshot left open by the login check before the
   transaction starts. A concurrency test showed overselling without these two steps, and none with them.
+- **One person, one purchase at a time.** Step 1 locks the buyer's own `users` row, so two purchases
+  of the same person (a double click, two tabs) run one after the other. It is the first statement
+  of the transaction, so the snapshot is taken after the other purchase has committed, and step 3 is
+  a plain SELECT that already sees its order. This gives two rules:
+  - *A form books only once.* The buy page puts the buyer's newest order id into a hidden field
+    (`after_order`). If the buyer already has an order for this event with a higher id, the form was
+    used before; the user is sent to that order ("This order was already placed") and nothing is booked
+    again. The button is also disabled after the first click, but the server does not rely on that.
+  - *At most 10 tickets per person and event* (paid orders), checked after the seats.
+
+  A first version counted these tickets with a locking read (`FOR SHARE`) instead. On the `orders`
+  index by user, that also locks the gaps next to other users' rows, and inserting the order of the
+  neighbouring user then waited for it, which caused a deadlock in the "last seats" test. With the
+  plain read after the user lock, the deadlock is gone and all tests pass.
 - **Ticket codes (NFR-08).** `_new_code()` uses Python's `secrets` module: 12 characters from 32
   symbols, 32¹² = 2⁶⁰ possible codes, unrelated to the ticket id. If a code is already used, the
   UNIQUE constraint raises error 1062 and a new code is generated.
 
-Locks are always taken in the same order (event → ticket types → order → tickets) in purchase,
-cancel and check-in, so two requests cannot wait for each other. If MySQL still reports a deadlock
+Locks are always taken in the same order (buyer → event → ticket types → order → tickets; the buyer
+row only in a purchase) in purchase, cancel and check-in, so two requests cannot wait for each other. If MySQL still reports a deadlock
 or lock timeout (1213, 1205), the user sees "Please try again" instead of an error page.
 
 ### Check-in (FR-16, NFR-08)
@@ -302,40 +367,46 @@ its own rows at the end, so the data is unchanged.
 | Who can buy | Attendees | Any active user (attendee, organizer, admin), but not for an event they organize | Organizers and admins also go to events. Buying tickets for one's own event would distort sales figures. |
 | Check-in conditions | Only `checked_in_at IS NULL` was written out | All conditions are in the UPDATE: own organizer, paid order, not used, inside the window | M2 feedback (−0.25): the paid and own-event conditions were not stated. |
 | Check-in window | Not defined | From 3 hours before the start until the end of the event | A ticket for next month's event should not be scannable today. |
-| Order size | Not limited | 1 – 10 tickets per order; `'free'` only when the total is 0 (set automatically) | Prevents one person from buying a whole quota in one request; keeps the payment method meaningful. |
+| Order size | Not limited | 1 – 10 tickets per order, at most 10 per person and event over all paid orders; `'free'` only when the total is 0 (set automatically) | Prevents one person from buying up a quota, in one request or in many small ones; keeps the payment method meaningful. |
+| Double submit | Not covered | The buy form carries the buyer's newest order id; a form that was already used does not book again | A double click or a resent form would otherwise create two orders and take twice the seats. |
 | Q-16 (Q-T1) | Remaining seats per ticket type | Cancellation rate and refunded amount per event | The old query repeated Q-11 (events module). |
 | Q-18 (Q-T3) | Attendee list + check-in rate per type | Attendee list only, filtered by the event's organizer | The check-in rate is Q-23 (organizer dashboard, social module). The organizer filter stops one organizer from reading another's attendee list. |
 | Attendee list | Full codes | Codes masked (`••••••••` + last 4 characters) | A code is enough to enter; anyone who sees the screen could otherwise use it. |
-| Sample data | ~35,000 orders | 40 orders, 80 tickets | Shared ID plan for M3; large volume in M4 (section 3). |
+| Sample data | ~35,000 orders, ~100,000 tickets, in `data.sql` | 40 orders and 80 tickets in `data.sql`; 35,000 orders and 99,627 tickets in `generated_orders_data.sql` | The small set keeps the shared ID plan and fast tests; the M2 volume is a separate demo file like the other members' (section 3). The ticket mix per order changed to reach ~100,000 tickets. |
 
 ## 6. Testing
 
 `python -m pytest tests/test_tickets_module.py -v` builds `data_menders_tickets_test` from
-`schema.sql` and `data.sql`, runs 58 tests (about 40 seconds) and drops the database at the end.
+`schema.sql` and `data.sql`, runs 79 tests and drops the database at the end. For the bulk tests it
+builds a second database, `data_menders_tickets_bulk_test`, from all files (also dropped at the end).
 It never touches `data_menders`. The route tests create their own events relative to `NOW()` (on sale,
 check-in open, draft, cancelled, another organizer's), so the results do not depend on the date.
 
 - **Constraints (10 tests):** the table in section 2.
-- **Sample data (15 tests):** the 14 consistency rules in section 3, and the expected shape (35 paid / 5 cancelled, 18 valid tickets for event 10 with 13 checked in, all 80 codes valid).
+- **Sample data (16 tests):** the 15 consistency rules in section 3, and the expected shape (35 paid / 5 cancelled, 18 valid tickets for event 10 with 13 checked in, all 80 codes valid).
+- **Bulk data (17 tests):** the same rules on the 35,000 generated orders, plus: buyers are active generated users and never the event's organizer, `'free'` exactly when the total is 0, 1 – 4 tickets per order, only generated events; and the volume (35,000 orders, 95,000 – 105,000 tickets, 5 – 9 % cancelled, 80 – 90 % of past paid tickets checked in).
 - **SQL files (2 tests):** `orders_crud.sql` runs, every demo result is as expected, and `CHECKSUM TABLE orders, tickets` is the same before and after; `orders_queries.sql` returns the values in section 4.
-- **Routes (28 tests):**
+- **Routes (30 tests):**
   - Guests are redirected to login; another user's order gives 404; POST without a CSRF token gives 403.
   - An order with two ticket types gets unique, valid codes and lowers the seats left by the right amount; a free order is stored as `'free'`.
   - 16 bad purchases are refused with no order created: other event's type, draft, unknown type, 11 tickets, 0, −1, "abc", 1.5, a non-ASCII digit, more than the seats left, sales not started, `'free'` for a paid ticket, missing or unknown payment method.
   - The organizer cannot buy for their own event; another organizer and an admin can. Past, cancelled and suspended-organizer events cannot be bought.
+  - The same form sent twice books once and shows the first order; the page opened again can buy more; a form without the hidden field is refused.
+  - 7 + 4 tickets for one event are refused ("you can buy 3 more"), 7 + 3 are accepted, then the page shows the limit; a cancelled order does not count; another event has its own limit.
   - Cancel frees the seats and keeps the tickets; nobody can cancel another user's order; second cancel, cancel after the start and cancel after check-in are refused.
   - Check-in: attendee and admin get 403, another organizer 403; lower case and spaces are accepted; used, cancelled, other-event, unknown and badly formatted codes and scans outside the window are refused; codes are masked in the list.
-- **Simultaneous requests (3 tests, NFR-07, NFR-08):**
+- **Simultaneous requests (4 tests, NFR-07, NFR-08):**
   - 7 buyers for the last 4 seats at the same moment: exactly 4 succeed, seats left = 0, never negative.
+  - The same form sent three times at the same moment (a double click): one order, two "already placed".
   - 4 staff scan the same ticket at the same moment: 1 "checked in", 3 "already used".
   - 24 purchases, cancels and scans on one event at once: no HTTP 500, and no cancelled order has a used ticket.
 
-Result: **58 passed** in about 37 seconds (figure T-14, `screenshots/tickets_test_module.png`). The
-screenshot shows each test by name, so every row of the constraint table in section 2 and every data
+Result: **79 passed** in about 65 seconds (figure T-14, `screenshots/tickets_test_module_1.png` and
+`tickets_test_module_2.png`). The screenshots show each test by name, so every row of the constraint table in section 2 and every data
 rule in section 3 can be matched to a passing test.
 
-The tests of the other modules (`test_accounts_module.py`, `test_social_module.py`, 26 tests) also
-pass with the RESTRICT change.
+All tests of the project (`python -m pytest tests`, 146 tests with the other modules) also pass
+with the changes of this module.
 
 ## 7. Screenshots
 
@@ -347,7 +418,7 @@ opens 3 hours before an event, and on the submission date no sample event is in 
 
 | Figure | Page | Shows | File |
 |---|---|---|---|
-| T-1 | `/tickets/buy/11` as an attendee (user 2) | Ticket types, seats left (from paid tickets), VIP "Sold out", 2 Standard + 1 Student chosen | `screenshots/tickets_buy.jpg` |
+| T-1 | `/tickets/buy/11` as an attendee (user 2) | Ticket types, seats left (from paid tickets), VIP "Sold out", the buyer's tickets for the event ("can buy 9 more"), 2 Standard + 1 Student chosen with the live total | `screenshots/tickets_buy.jpg` |
 | T-2 | Order page after buying | "Your tickets are booked", three 12-character codes, total ₺950.00 (computed) | `screenshots/tickets_order_booked.jpg` |
 | T-3 | `/tickets/` (Q-17) | Upcoming and past orders with ticket count and total | `screenshots/tickets_my_orders.jpg` |
 | T-4 | Refused purchase | 6 + 5 tickets: "An order can have at most 10 tickets", no order created | `screenshots/tickets_buy_refused.jpg` |
@@ -365,7 +436,7 @@ opens 3 hours before an event, and on the submission date no sample event is in 
 | T-11 | MySQL: `DESCRIBE orders;` | Columns, keys and defaults of orders (section 2) | `screenshots/tickets_orders_describe.png` |
 | T-12 | MySQL: `DESCRIBE tickets;` | Columns, keys and the UNIQUE ticket code of tickets (section 2) | `screenshots/tickets_tickets_describe.png` |
 | T-13 | MySQL: `SHOW CREATE TABLE tickets\G` | `ON DELETE RESTRICT` foreign keys and the ticket-code CHECK (section 2) | `screenshots/tickets_show_create_table.png` |
-| T-14 | Terminal: `python -m pytest tests/test_tickets_module.py -v` | All 58 tests passed (section 6) | `screenshots/tickets_test_module.png` |
+| T-14 | Terminal: `python -m pytest tests/test_tickets_module.py -v` | All 79 tests passed (section 6), in two parts: tests 1 – 44, and 45 – 79 with the result line | `screenshots/tickets_test_module_1.png`, `screenshots/tickets_test_module_2.png` |
 
 ## 8. Contribution [9]
 
@@ -376,9 +447,10 @@ Done in Milestone 3:
 - `orders_crud.sql` and `orders_queries.sql`, rewritten for the new rules (one event per order, own-event check, check-in window, Q-16 and Q-18 changes)
 - the tickets blueprint: buying, my orders, order detail, cancel, check-in, attendee list, cancellation rates
 - concurrency fixes found by testing (locking reads for sold seats, fixed lock order, retry message)
-- `tests/test_tickets_module.py` (58 tests)
+- the per-person limit and the once-only buy form, with the buyer-row lock
+- the M2 data volume (`generate_bulk_orders_data.py`: 35,000 orders, 99,627 tickets) and its tests and query timings
+- `tests/test_tickets_module.py` (79 tests)
+- the page design of the ticket pages (ticket stubs, large check-in form, live total)
 
 Left for Milestone 4:
-- a "Buy tickets" button on the event page, once the events module is merged (the route `tickets.buy` is ready)
-- the large data volume and the performance tests (NFR-05)
-- page design improvements
+- performance tests of the whole application on the bulk data, together with the other modules (NFR-05)

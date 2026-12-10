@@ -1,44 +1,60 @@
 {% extends "base.html" %}
-{% from "tickets/_macros.html" import order_badge, event_link with context %}
+{% from "tickets/_macros.html" import styles, order_badge, event_link, ticket_code with context %}
 {% block title %}Order #{{ order.order_id }}{% endblock %}
 {% block content %}
-<a class="btn btn-link px-0 mb-2" href="{{ url_for('tickets.index') }}">&larr; My tickets</a>
-<h1 class="h3 mb-1">{{ event_link(order.event_id, order.title) }}</h1>
-<p class="text-body-secondary mb-3">{{ order.start_time|tickets_dt }} · {{ order.venue }}, {{ order.city }} {{ order_badge(order) }}</p>
+{{ styles() }}
+<a class="btn btn-link px-0 mb-2 tk-no-print" href="{{ url_for('tickets.index') }}">&larr; My tickets</a>
+<h1 class="h3 mb-3 tk-heading">Order #{{ order.order_id }} {{ order_badge(order) }}</h1>
 
-<div class="row g-3 mb-3">
-  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Order</div>#{{ order.order_id }}</div></div>
-  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Bought</div>{{ order.created_at|tickets_dt }}</div></div>
-  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Total</div>{{ order.total_amount|tickets_money }}</div></div>
-  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Payment</div>{{ payment_labels.get(order.payment_method, 'Free') }}</div></div>
-</div>
+<dl class="tk-meta">
+  <div><dt>Bought</dt><dd>{{ order.created_at|tickets_dt }}</dd></div>
+  <div><dt>Tickets</dt><dd>{{ order.ticket_count }}</dd></div>
+  <div><dt>Total</dt><dd>{{ order.total_amount|tickets_money }}</dd></div>
+  <div><dt>Payment</dt><dd>{{ payment_labels.get(order.payment_method, 'Free') }}</dd></div>
+</dl>
 
 {% if order.status == 'cancelled' %}
   <div class="alert alert-secondary">This order was cancelled on {{ order.cancelled_at|tickets_dt }}. Its tickets are no longer valid.</div>
+{% elif order.status == 'paid' and order.upcoming %}
+  <p class="text-body-secondary">Show a code at the entrance. Each ticket lets one person in, once.</p>
 {% endif %}
 
-<div class="table-responsive">
-  <table class="table align-middle">
-    <thead><tr><th>Ticket code</th><th>Type</th><th class="text-end">Price</th><th>Entrance</th></tr></thead>
-    <tbody>
-      {% for t in tickets %}
-        <tr>
-          <td><code class="fs-6 {{ 'text-decoration-line-through text-body-secondary' if order.status == 'cancelled' }}">{{ t.ticket_code }}</code></td>
-          <td>{{ t.ticket_type }}</td>
-          <td class="text-end">{{ t.price|tickets_money }}</td>
-          <td>{% if t.checked_in_at %}Checked in {{ t.checked_in_at|tickets_dt }}{% elif order.status == 'paid' %}<span class="text-body-secondary">Not used</span>{% else %}—{% endif %}</td>
-        </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+<div class="tk-tickets">
+  {% for t in tickets %}
+    {% set void = order.status == 'cancelled' %}
+    <article class="tk-ticket {{ 'is-void' if void else ('is-used' if t.checked_in_at) }}"
+             aria-label="{{ t.ticket_type }} ticket {{ loop.index }} of {{ loop.length }}">
+      <div class="tk-main">
+        <div class="tk-event">{{ event_link(order.event_id, order.title) }}</div>
+        <div class="tk-when">{{ order.start_time|tickets_dt('%a %d %b %Y, %H:%M') }}</div>
+        <div class="tk-where">{{ order.venue }}, {{ order.city }}</div>
+        <dl class="tk-facts">
+          <div><dt>Type</dt><dd>{{ t.ticket_type }}</dd></div>
+          <div><dt>Price</dt><dd>{{ t.price|tickets_money }}</dd></div>
+          <div><dt>Ticket</dt><dd>{{ loop.index }} of {{ loop.length }}</dd></div>
+        </dl>
+      </div>
+      <div class="tk-stub">
+        {{ ticket_code(t.ticket_code) }}
+        <div class="tk-state">
+          {% if void %}Not valid: order cancelled
+          {% elif t.checked_in_at %}Used {{ t.checked_in_at|tickets_dt }}
+          {% elif order.upcoming %}Not used yet
+          {% else %}Not used{% endif %}
+        </div>
+      </div>
+      {% if void %}<div class="tk-stamp" aria-hidden="true">Cancelled</div>
+      {% elif t.checked_in_at %}<div class="tk-stamp" aria-hidden="true">Used</div>{% endif %}
+    </article>
+  {% endfor %}
 </div>
 
 {% if can_cancel %}
-  <form method="post" action="{{ url_for('tickets.cancel', order_id=order.order_id) }}"
+  <form class="tk-no-print" method="post" action="{{ url_for('tickets.cancel', order_id=order.order_id) }}"
         onsubmit="return confirm('Cancel this order? All of its tickets will become invalid.')">
     <input type="hidden" name="csrf_token" value="{{ tickets_csrf_token() }}">
     <button type="submit" class="btn btn-outline-danger">Cancel order</button>
   </form>
-  <p class="small text-body-secondary mt-2">Orders can be cancelled until the event starts, as long as no ticket has been used.</p>
+  <p class="small text-body-secondary mt-2 tk-no-print">Orders can be cancelled until the event starts, as long as no ticket has been used.</p>
 {% endif %}
 {% endblock %}
