@@ -526,7 +526,13 @@ def users():
     rows = query("""SELECT u.user_id, u.full_name, u.email, u.role, u.is_active,
                       u.created_at, u.deleted_at,
                       EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = u.user_id
-                              AND e.status = 'published' AND e.end_time > NOW()) AS has_live_events
+                              AND e.status = 'published' AND e.end_time > NOW()) AS has_live_events,
+                      EXISTS (SELECT 1 FROM orders o
+                              JOIN tickets t ON t.order_id = o.order_id
+                              JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                              JOIN events e ON e.event_id = tt.event_id
+                              WHERE o.user_id = u.user_id AND o.status = 'paid'
+                                AND e.status = 'published' AND e.end_time > NOW()) AS has_live_tickets
                       FROM users u WHERE """ + where +
                  " ORDER BY u.full_name, u.user_id LIMIT %s OFFSET %s",
                  tuple(params) + (PAGE_SIZE, (page - 1) * PAGE_SIZE))
@@ -570,6 +576,18 @@ def user_status(user_id):
                     LIMIT 1 FOR UPDATE""", (user_id,))
                 if cur.fetchone() is not None:
                     raise AccountRuleError("This organizer has an upcoming or ongoing published event. Resolve it before suspending the account.")
+            if target == "0":
+                # Use a locking read, not an earlier REPEATABLE READ snapshot.
+                # Ticket purchase must also lock/recheck the buyer in its transaction.
+                cur.execute("""SELECT t.ticket_id FROM orders o
+                    JOIN tickets t ON t.order_id = o.order_id
+                    JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                    JOIN events e ON e.event_id = tt.event_id
+                    WHERE o.user_id = %s AND o.status = 'paid'
+                      AND e.status = 'published' AND e.end_time > NOW()
+                    LIMIT 1 FOR UPDATE""", (user_id,))
+                if cur.fetchone() is not None:
+                    raise AccountRuleError("This account has paid tickets for an upcoming or ongoing published event. Resolve them before suspending the account.")
             cur.execute("UPDATE users SET is_active = %s WHERE user_id = %s", (int(target), user_id))
     except AccountRuleError as exc:
         flash(str(exc), "warning")

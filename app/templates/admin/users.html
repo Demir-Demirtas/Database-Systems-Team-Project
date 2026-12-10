@@ -17,10 +17,11 @@
 {% if row.deleted_at %}<span class="adm-protected">Deleted · locked</span>
 {% elif row.role == 'admin' %}<span class="adm-protected">Protected admin</span>
 {% elif row.is_active and row.role == 'organizer' and row.has_live_events %}<span class="adm-protected" title="Upcoming or ongoing published events">Active events · protected</span>
+{% elif row.is_active and row.has_live_tickets %}<span class="adm-protected" title="Paid tickets for upcoming or ongoing published events">Active tickets · protected</span>
 {% else %}<form method="post" action="{{ url_for('admin.user_status', user_id=row.user_id) }}" onsubmit="return confirm('Change this account’s access status?')"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><input type="hidden" name="active" value="{{ 0 if row.is_active else 1 }}"><button type="submit" class="adm-btn adm-small {{ 'adm-btn-danger' if row.is_active else 'adm-btn-light' }}">{{ 'Suspend' if row.is_active else 'Reactivate' }}</button></form>{% endif %}
 </div></td></tr>{% else %}<tr><td colspan="5" class="adm-empty"><strong>No users found</strong><p>Try a different search, role or status.</p></td></tr>{% endfor %}
 </tbody></table></div>
 <div class="adm-pagination"><span>{{ total }} matching users · Page {{ page }} of {{ pages }}</span><div>{% if page > 1 %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.users', q=search, role=role, status=status, page=page-1) }}">Previous</a>{% endif %}{% if page < pages %}<a class="adm-btn adm-btn-light adm-small" href="{{ url_for('admin.users', q=search, role=role, status=status, page=page+1) }}">Next</a>{% endif %}</div></div>
 </section>
-<div class="adm-note mt-3"><strong>Account access</strong><p>Suspension changes access only; it does not delete records or change roles. Organizer approval and revocation are managed through Applications. Administrators, deleted accounts and organizers with live or upcoming published events are protected.</p></div>
+<div class="adm-note mt-3"><strong>Account access</strong><p>Suspension changes access only; it does not delete records or change roles. Organizer approval and revocation are managed through Applications. Administrators, deleted accounts, organizers with live or upcoming published events, and users with paid tickets for those events are protected.</p></div>
 {% endblock %}
