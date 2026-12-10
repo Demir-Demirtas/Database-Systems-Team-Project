@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% from "tickets/_macros.html" import event_link with context %}
+{% from "tickets/_macros.html" import styles, event_link with context %}
 {% block title %}Buy tickets · {{ event.title }}{% endblock %}
 {% block content %}
+{{ styles() }}
 <h1 class="h3 mb-1">{{ event_link(event.event_id, event.title) }}</h1>
 <p class="text-body-secondary mb-3">
   {{ event.start_time|tickets_dt }} – {{ event.end_time|tickets_dt('%H:%M') }} ·
@@ -32,7 +33,7 @@
             <td>
               {% if can_buy %}
                 {% set chosen = form.get('qty_' ~ t.ticket_type_id, '0') %}
-                <select class="form-select form-select-sm" name="qty_{{ t.ticket_type_id }}" aria-label="Number of {{ t.name }} tickets">
+                <select class="form-select form-select-sm tk-qty" name="qty_{{ t.ticket_type_id }}" data-price="{{ t.price }}" aria-label="Number of {{ t.name }} tickets">
                   {% for n in range(0, [left, max_tickets]|min + 1) %}
                     <option value="{{ n }}" {{ 'selected' if chosen == n|string }}>{{ n }}</option>
                   {% endfor %}
@@ -57,11 +58,28 @@
           {% endfor %}
         </select>
       </div>
-      <div class="col-sm-6 col-lg-4">
+      <div class="col-sm-6 col-lg-4 d-flex align-items-center gap-3">
         <button type="submit" class="btn btn-primary">Buy tickets</button>
+        <span class="tk-total" id="tk-total" aria-live="polite"></span>
       </div>
     </div>
     <p class="small text-body-secondary mt-2">Up to {{ max_tickets }} tickets per order, all for this event. No real payment is taken; free tickets need no payment method.</p>
   {% endif %}
 </form>
+{% if not blocked %}
+<script>
+  // Shows the total while tickets are chosen; the server computes the real total again.
+  (function () {
+    var selects = document.querySelectorAll(".tk-qty"), out = document.getElementById("tk-total");
+    function update() {
+      var count = 0, total = 0;
+      selects.forEach(function (s) { var n = +s.value; count += n; total += n * parseFloat(s.dataset.price); });
+      out.textContent = count === 0 ? "" : count + (count === 1 ? " ticket, " : " tickets, ") +
+        (total === 0 ? "free" : "\u20BA" + total.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}));
+    }
+    selects.forEach(function (s) { s.addEventListener("change", update); });
+    update();
+  })();
+</script>
+{% endif %}
 {% endblock %}

@@ -1,5 +1,19 @@
 {# Small pieces used by the ticket pages (owner: Salih Yiğit Dönmez). #}
 
+{# The ticket pages' own styles; base.html is shared, so they are linked from the page itself. #}
+{% macro styles() -%}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=Martian+Mono:wght@400;600&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tickets.css') }}">
+{%- endmacro %}
+
+{# A ticket code in groups of four for reading aloud; the full code is there for screen readers
+   and copy-paste gives the code without spaces. #}
+{% macro ticket_code(code) -%}
+  <span class="visually-hidden">Ticket code {{ code }}</span><span class="tk-code" aria-hidden="true">{% for i in range(0, code|length, 4) %}<span>{{ code[i:i + 4] }}</span>{% endfor %}</span>
+{%- endmacro %}
+
 {% macro order_badge(o) -%}
   {% if o.status == 'cancelled' %}<span class="badge text-bg-danger">Cancelled</span>
   {% elif o.event_status == 'cancelled' %}<span class="badge text-bg-danger">Event cancelled</span>
