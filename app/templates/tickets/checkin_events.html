@@ -37,7 +37,7 @@
             <td class="text-end">{{ c.orders }}</td>
             <td class="text-end">{{ c.cancelled_orders }}</td>
             <td class="text-end">{{ '%.1f %%'|format(c.cancel_rate_pct) }}</td>
-            <td class="text-end">{{ c.refunded_amount|tickets_money }}</td>
+            <td class="text-end">₺{{ '{:,.2f}'.format(c.refunded_amount) }}</td>
           </tr>
         {% endfor %}
       </tbody>
