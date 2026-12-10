@@ -111,18 +111,28 @@ FROM events e
 WHERE e.organizer_id = @org_id
 ORDER BY e.event_id;
 
--- Q-S6 (Q-25): upcoming events with no paid sales (FR-20)
--- NOT EXISTS over paid orders, ORDER BY, LIMIT/OFFSET.
-SELECT e.event_id, e.title, e.start_time
+-- Q-S6 (Q-25): saved but not bought (FR-18, FR-20)
+-- For the organizer's upcoming published events: how many active users saved the event, how many of
+-- them already hold a paid ticket for it, how many do not, and the conversion rate.
+-- Derived table with a correlated EXISTS on two columns (same event, same user), GROUP BY, HAVING.
+SELECT e.event_id, e.title, e.start_time,
+       COUNT(*)                                        AS savers,
+       SUM(s.has_ticket)                               AS savers_with_ticket,
+       COUNT(*) - SUM(s.has_ticket)                    AS savers_without_ticket,
+       ROUND(100.0 * SUM(s.has_ticket) / COUNT(*), 1)  AS conversion_pct
 FROM events e
+JOIN (SELECT f.event_id, f.user_id,
+             EXISTS (SELECT 1
+                     FROM tickets t
+                     JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                     JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                     WHERE tt.event_id = f.event_id AND o.user_id = f.user_id) AS has_ticket
+      FROM favorites f
+      JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE) s ON s.event_id = e.event_id
 WHERE e.organizer_id = @org_id AND e.status = 'published' AND e.start_time > NOW()
-  AND NOT EXISTS (
-      SELECT 1 FROM ticket_types tt
-      JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
-      JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
-      WHERE tt.event_id = e.event_id
-  )
-ORDER BY e.start_time, e.event_id
+GROUP BY e.event_id, e.title, e.start_time
+HAVING savers_without_ticket > 0
+ORDER BY savers_without_ticket DESC, e.start_time, e.event_id
 LIMIT 20 OFFSET 0;
 
 -- Organizer page (FR-17): public profile of an approved, active organizer with the
