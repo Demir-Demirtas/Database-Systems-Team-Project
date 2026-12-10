@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "social/_macros.html" import favorite_button, follow_button, event_title, pager with context %}
+{% block title %}{{ profile.organization_name }}{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+  <div>
+    <h1 class="h3 mb-1">{{ profile.organization_name }}</h1>
+    <div class="text-body-secondary">
+      <strong>{{ profile.followers }}</strong> follower{{ '' if profile.followers == 1 else 's' }}
+      · organizer since {{ profile.approved_at|social_dt('%B %Y') }}
+      {% if profile.website and profile.website.lower().startswith(('http://', 'https://')) %}· <a href="{{ profile.website }}" rel="nofollow noopener noreferrer" target="_blank">Website</a>{% endif %}
+    </div>
+  </div>
+  <div>
+    {% if is_self %}
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('social.dashboard') }}">My dashboard</a>
+    {% elif session.user_id %}
+      {{ follow_button(profile.organizer_id, is_following, small=false) }}
+    {% else %}
+      <a class="btn btn-primary" href="{{ url_for('auth.login', next=request.path) }}">Log in to follow</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if profile.description %}<p style="white-space: pre-line">{{ profile.description }}</p>{% endif %}
+
+<h2 class="h5 mt-4">Upcoming events</h2>
+{% if events %}
+  <ul class="list-group">
+    {% for e in events %}
+      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="min-w-0">
+          {{ event_title(e) }}
+          <div class="small text-body-secondary">{{ e.start_time|social_dt }} · {{ e.venue }}, {{ e.city }} · {{ e.category }}</div>
+        </div>
+        {{ favorite_button(e.event_id, e.event_id in saved) }}
+      </li>
+    {% endfor %}
+  </ul>
+  {{ pager('social.organizer', page, has_next, organizer_id=profile.organizer_id) }}
+{% else %}
+  <p class="text-body-secondary">No upcoming events right now.</p>
+{% endif %}
+{% endblock %}

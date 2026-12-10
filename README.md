@@ -36,7 +36,8 @@ sql/
 scripts/
   create_user.py     creates a user with a hashed password (e.g., an extra admin)
   generate_venues_data.py  writes sql/generated_venues_data.sql
-tests/               test_accounts_module.py, test_admin_*.py (see "Tests")
+  generate_social_data.py  rewrites the follows/favorites section of sql/data.sql (--output: bulk file)
+tests/               test_accounts_module.py, test_admin_*.py, test_social_module.py (see "Tests")
 docs/
   milestone2/        per-member Milestone 2 documents
   milestone3/        ER diagram (er_diagram.png, drawn by make_er.py) and design notes
@@ -160,7 +161,8 @@ python -m pytest tests                    # all tests
 python tests/test_accounts_module.py      # accounts module, with a readable report
 ```
 
-`test_accounts_module.py` builds its own database `data_menders_test` and drops it at the end.
+`test_accounts_module.py` builds its own database `data_menders_test` and drops it at the end;
+`test_social_module.py` does the same with `data_menders_social_test`.
 The `test_admin_*.py` files use the database named in `.env`, loaded with `schema.sql` and `data.sql`.
 
 ## Git workflow

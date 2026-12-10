@@ -1,1 +1,4 @@
 /* Shared styles — owner: Bünyamin Tokdemir (NFR-09, NFR-10). Bootstrap 5 is loaded in base.html. */
+
+/* Social pages: long titles wrap instead of forcing horizontal scrolling on narrow screens (NFR-10). */
+.min-w-0 { min-width: 0; overflow-wrap: anywhere; }

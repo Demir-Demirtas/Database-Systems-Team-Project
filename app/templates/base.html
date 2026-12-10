@@ -20,12 +20,21 @@
           <li class="nav-item"><a class="nav-link" href="{{ url_for('events.index') }}">Events</a></li>
           {% if session.user_id %}
             <li class="nav-item"><a class="nav-link" href="{{ url_for('tickets.index') }}">My Tickets</a></li>
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('social.index') }}">Following</a></li>
+            <li class="nav-item dropdown">
+              <a class="nav-link dropdown-toggle {{ 'active' if request.blueprint == 'social' and request.endpoint != 'social.dashboard' }}"
+                 href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">My social</a>
+              <ul class="dropdown-menu">
+                <li><a class="dropdown-item" href="{{ url_for('social.feed') }}">Feed</a></li>
+                <li><a class="dropdown-item" href="{{ url_for('social.favorites') }}">Saved events</a></li>
+                <li><a class="dropdown-item" href="{{ url_for('social.following') }}">Following</a></li>
+              </ul>
+            </li>
           {% endif %}
           {% if session.role == 'attendee' %}
             <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.organizer_apply') }}">Become an organizer</a></li>
           {% endif %}
           {% if session.role == 'organizer' %}
+            <li class="nav-item"><a class="nav-link {{ 'active' if request.endpoint == 'social.dashboard' }}" href="{{ url_for('social.dashboard') }}">Dashboard</a></li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('admin.venues') }}">My Venues</a></li>
           {% endif %}
           {% if session.role == 'admin' %}
