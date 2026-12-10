@@ -126,6 +126,13 @@ UPCOMING_EVENTS = (
     "SELECT COUNT(*) AS n FROM events "
     "WHERE organizer_id = %s AND status = 'published' AND start_time > NOW()"
 )
+UPCOMING_PAID_ORDERS = (
+    "SELECT COUNT(DISTINCT o.order_id) AS n FROM orders o "
+    "JOIN tickets t ON t.order_id = o.order_id "
+    "JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id "
+    "JOIN events e ON e.event_id = tt.event_id "
+    "WHERE o.user_id = %s AND o.status = 'paid' AND e.status = 'published' AND e.end_time > NOW()"
+)
 APPROVE_UPDATE_PROFILE = (
     "UPDATE organizer_profiles op "
     "JOIN organizer_applications a ON a.user_id = op.user_id AND a.application_no = %s "
@@ -206,6 +213,9 @@ def _check_can_leave(uid):
         return "Administrator accounts cannot be closed from this page."
     if query(UPCOMING_EVENTS, (uid,), one=True)["n"] > 0:
         return "You still have upcoming published events. Cancel them first."
+    if query(UPCOMING_PAID_ORDERS, (uid,), one=True)["n"] > 0:
+        # the seats would stay taken by an account that can no longer show its ticket codes
+        return "You have paid orders for upcoming events. Cancel them under My tickets first."
     return None
 
 
