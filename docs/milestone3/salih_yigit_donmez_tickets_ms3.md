@@ -401,8 +401,8 @@ check-in open, draft, cancelled, another organizer's), so the results do not dep
   - 4 staff scan the same ticket at the same moment: 1 "checked in", 3 "already used".
   - 24 purchases, cancels and scans on one event at once: no HTTP 500, and no cancelled order has a used ticket.
 
-Result: **79 passed** in about 70 seconds (figure T-14, `screenshots/tickets_test_module.png`). The
-screenshot shows each test by name, so every row of the constraint table in section 2 and every data
+Result: **79 passed** in about 65 seconds (figure T-14, `screenshots/tickets_test_module_1.png` and
+`tickets_test_module_2.png`). The screenshots show each test by name, so every row of the constraint table in section 2 and every data
 rule in section 3 can be matched to a passing test.
 
 All tests of the project (`python -m pytest tests`, 146 tests with the other modules) also pass
@@ -436,7 +436,7 @@ opens 3 hours before an event, and on the submission date no sample event is in 
 | T-11 | MySQL: `DESCRIBE orders;` | Columns, keys and defaults of orders (section 2) | `screenshots/tickets_orders_describe.png` |
 | T-12 | MySQL: `DESCRIBE tickets;` | Columns, keys and the UNIQUE ticket code of tickets (section 2) | `screenshots/tickets_tickets_describe.png` |
 | T-13 | MySQL: `SHOW CREATE TABLE tickets\G` | `ON DELETE RESTRICT` foreign keys and the ticket-code CHECK (section 2) | `screenshots/tickets_show_create_table.png` |
-| T-14 | Terminal: `python -m pytest tests/test_tickets_module.py -v` | All 79 tests passed (section 6) | `screenshots/tickets_test_module.png` |
+| T-14 | Terminal: `python -m pytest tests/test_tickets_module.py -v` | All 79 tests passed (section 6), in two parts: tests 1 – 44, and 45 – 79 with the result line | `screenshots/tickets_test_module_1.png`, `screenshots/tickets_test_module_2.png` |
 
 ## 8. Contribution [9]
 
