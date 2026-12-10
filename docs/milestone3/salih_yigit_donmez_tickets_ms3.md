@@ -78,6 +78,16 @@ the SQL of the routes, inside transactions (section 4):
 - Cancel only before the event starts and only if no ticket of the order was used.
 - Check-in only by the event's own organizer, only for paid orders, and only from 3 hours before the start until the end of the event.
 
+### Database structure evidence [2.3]
+
+Output of the MySQL 8.4 client on the `data_menders` database, after loading `schema.sql` and `data.sql`.
+
+| Figure | Command | Shows | File |
+|---|---|---|---|
+| T-11 | `DESCRIBE orders;` | The 6 columns of **orders** with their types, NOT NULL, the primary key (`PRI`), the foreign key column `user_id` (`MUL`), and the defaults `'paid'` and `CURRENT_TIMESTAMP`. | `screenshots/tickets_orders_describe.png` |
+| T-12 | `DESCRIBE tickets;` | The 5 columns of **tickets**: the primary key, the two foreign key columns, `ticket_code CHAR(12)` with its UNIQUE key (`UNI`), and `checked_in_at`, which may be NULL. | `screenshots/tickets_tickets_describe.png` |
+| T-13 | `SHOW CREATE TABLE tickets\G` | The table as MySQL stores it: both foreign keys are `ON DELETE RESTRICT` (the M2 change, section 5), and the ticket-code CHECK is case-sensitive (`'c'`). | `screenshots/tickets_show_create_table.png` |
+
 ### Constraint verification [3.3]
 
 From `tests/test_tickets_module.py` (`test_orders_constraints`, `test_ticket_code_format`,
@@ -320,14 +330,20 @@ check-in open, draft, cancelled, another organizer's), so the results do not dep
   - 4 staff scan the same ticket at the same moment: 1 "checked in", 3 "already used".
   - 24 purchases, cancels and scans on one event at once: no HTTP 500, and no cancelled order has a used ticket.
 
+Result: **58 passed** in about 37 seconds (figure T-14, `screenshots/tickets_test_module.png`). The
+screenshot shows each test by name, so every row of the constraint table in section 2 and every data
+rule in section 3 can be matched to a passing test.
+
 The tests of the other modules (`test_accounts_module.py`, `test_social_module.py`, 26 tests) also
 pass with the RESTRICT change.
 
 ## 7. Screenshots
 
-Taken from the running Flask app on a copy of the sample data. For T-9 and T-10 the start time of
-event 11 was moved to one hour from now in that copy, because check-in only opens 3 hours before an
-event and no sample event is in that window on the submission date.
+All figures of this section are in `docs/milestone3/screenshots/`.
+
+**T-1 – T-10: Flask pages.** Taken from the running Flask app on a copy of the sample data. For T-9
+and T-10, the start time of event 11 was moved to one hour from now in that copy. Check-in only
+opens 3 hours before an event, and on the submission date no sample event is in that window.
 
 | Figure | Page | Shows | File |
 |---|---|---|---|
@@ -341,6 +357,15 @@ event and no sample event is in that window on the submission date.
 | T-8 | `/tickets/checkin/10` as organizer 4 (Q-18) | 13 / 18 checked in, attendee list with masked codes | `screenshots/tickets_attendees.jpg` |
 | T-9 | Scan of a valid code (event 11, user 9) | "checked in", 1 / 28, check-in time in the list | `screenshots/tickets_checkin_ok.jpg` |
 | T-10 | Same code scanned again | "already used at …", nothing changed | `screenshots/tickets_checkin_used.jpg` |
+
+**T-11 – T-14: database structure and tests.**
+
+| Figure | Source | Shows | File |
+|---|---|---|---|
+| T-11 | MySQL: `DESCRIBE orders;` | Columns, keys and defaults of orders (section 2) | `screenshots/tickets_orders_describe.png` |
+| T-12 | MySQL: `DESCRIBE tickets;` | Columns, keys and the UNIQUE ticket code of tickets (section 2) | `screenshots/tickets_tickets_describe.png` |
+| T-13 | MySQL: `SHOW CREATE TABLE tickets\G` | `ON DELETE RESTRICT` foreign keys and the ticket-code CHECK (section 2) | `screenshots/tickets_show_create_table.png` |
+| T-14 | Terminal: `python -m pytest tests/test_tickets_module.py -v` | All 58 tests passed (section 6) | `screenshots/tickets_test_module.png` |
 
 ## 8. Contribution [9]
 
