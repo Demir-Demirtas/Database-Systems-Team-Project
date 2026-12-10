@@ -30,12 +30,14 @@ app/
 sql/
   schema.sql         creates the database and all tables
   data.sql           sample data, one section per member (see "Sample data ID plan")
+  generated_users_data.sql   optional extra users 41–3040 with organizer applications and profiles (demo only)
   generated_venues_data.sql  optional extra venues 11–200 and categories 9–12 (demo only)
   generated_events_data.sql  optional extra events 31–5030 and ticket types 61–10440 (demo only)
   <module>_crud.sql  CRUD statements of each module, runnable in the MySQL client
   <module>_queries.sql  complex queries planned in Milestone 2
 scripts/
   create_user.py     creates a user with a hashed password (e.g., an extra admin)
+  generate_users_data.py   writes sql/generated_users_data.sql
   generate_venues_data.py  writes sql/generated_venues_data.sql
   generate_events_data.py  writes sql/generated_events_data.sql
   generate_social_data.py  rewrites the follows/favorites section of sql/data.sql (--output: bulk file)
@@ -135,7 +137,10 @@ so every section can reference the others without guessing.
 | 5 | follows, favorites | — | Active users only (not 7 or 8); favorites on events 1–30 | Bünyamin |
 
 Users 5–8 are special test cases: do not reference them in other sections (5 and 6 are not organizers,
-7 is deactivated, 8 is deleted). `sql/generated_venues_data.sql` adds venues 11–200 and categories
+7 is deactivated, 8 is deleted). `sql/generated_users_data.sql` adds users 41–3040 (41 and 42 are
+admins; about 65 approved organizers, pending/rejected/revoked application histories, deactivated and
+anonymized accounts; password `DemoPass123!`); load it first, right after `data.sql`.
+`sql/generated_venues_data.sql` adds venues 11–200 and categories
 9–12; load it only into a demo database, after `data.sql`, never before running the tests.
 `sql/generated_events_data.sql` adds events 31–5030 and ticket types 61–10440 at those venues; load it
 after `generated_venues_data.sql`, also only into a demo database.
