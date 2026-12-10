@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "social/_macros.html" import favorite_button, follow_button with context %}
 {% block title %}{{ event.title }}{% endblock %}
 {% block content %}
 {% set labels = {'on_sale': ('On sale', 'success'), 'sold_out': ('Sold out', 'danger'), 'not_started': ('Not on sale yet', 'secondary'),
@@ -19,8 +20,15 @@
     <div class="text-body-secondary">
       {{ event.start_time.strftime('%A %d %B %Y, %H:%M') }} – {{ event.end_time.strftime('%d %b %Y, %H:%M') }}<br>
       {{ event.venue }}, {{ event.address }}, {{ event.city }} · {{ event.category }}<br>
-      Organized by {{ event.organization_name }}
+      Organized by <a href="{{ url_for('social.organizer', organizer_id=event.organizer_id) }}">{{ event.organization_name }}</a>
     </div>
+    {% if event.status == 'published' and event.organizer_ok %}
+      <div class="d-flex flex-wrap gap-2 mt-2">
+        {% if buy_url %}<a class="btn btn-success btn-sm" href="{{ buy_url }}">Buy tickets</a>{% endif %}
+        {% if event.upcoming %}{{ favorite_button(event.event_id, social_is_saved(event.event_id)) }}{% endif %}
+        {{ follow_button(event.organizer_id, social_is_following(event.organizer_id)) }}
+      </div>
+    {% endif %}
   </div>
   {% if is_owner %}
     <div class="d-flex flex-wrap gap-2">

@@ -12,6 +12,7 @@ Requirements: FR-09, FR-10, FR-11, FR-12, NFR-05, NFR-06
 | Raw SQL scripts | `sql/events_crud.sql`, `sql/events_queries.sql` |
 | Flask routes | `app/events/routes.py` (blueprint `events`, prefix `/events`) |
 | Pages | `app/templates/events/` (index, detail, mine, form, ticket_types, ticket_type_form, `_ticket_type_fields`) |
+| Bulk demo data | `scripts/generate_events_data.py` → `sql/generated_events_data.sql` (5,000 events, 10,380 ticket types) |
 | Tests | `tests/test_events_module.py` |
 
 ## 2. Database implementation
@@ -30,12 +31,23 @@ Rules that span tables are checked in the routes inside one transaction: the sal
 
 30 events (IDs 1–30) by organizers 3, 4, 9 and 10 at venues 1–10, following the team's ID plan. Events 1–10 are in the past and 11–30 upcoming; 22 are published, 4 cancelled and 4 draft. Each event has 1–3 ticket types (60 in total) with a total quota of at most 100, which fits every venue. Every event is created after its organizer's account and before its sales start. The data loads without errors together with the other sections, and the orders and tickets of the ticketing module refer to these ticket types without any quota or sales-period violation.
 
+**Bulk data for the search and performance checks.** `scripts/generate_events_data.py` (standard library only, fixed seed, so every run gives the same file) writes `sql/generated_events_data.sql` with 5,000 more events (IDs 31–5030) and 10,380 ticket types (IDs 61–10440). It reads the venues, their capacities and the categories from `sql/data.sql` and `sql/generated_venues_data.sql`, so it is loaded after both, only into a demo database:
+
+```
+mysql -u root -p data_menders < sql/generated_venues_data.sql
+mysql -u root -p data_menders < sql/generated_events_data.sql
+```
+
+The generated rows follow the same rules as the application: only the approved organizers 3, 4, 9 and 10, created after their accounts; only active venues and categories; the total quota of each event fits the venue capacity on its date; `created_at <= sales_start < sales_end <= start_time`; drafts are upcoming and cancelled events were cancelled before they started. After loading, a check of these rules on MySQL found no violation (12 checks, 0 rows each). The mix is 4,397 published (1,253 of them past), 308 draft and 295 cancelled events.
+
+**Search speed with 5,030 events (NFR-05).** Measured through the Flask test client (query and page rendering, median of 7 runs): search without filters 46 ms, with a keyword 32 ms, with city, category and maximum price 33 ms, with a date range 32 ms, a later page 41 ms; an event page 15 ms; "My events" of an organizer with 1,253 events 22 ms. This is far below the one-second target. `EXPLAIN` shows the keyword search using the FULLTEXT index (`ft_events_text`). The ticket data was the 80 sample tickets; the search does not read tickets, and the event page reads only the tickets of one event.
+
 ## 4. Routes and the SQL they run
 
 | Route | Method | Who | What happens in the database |
 |---|---|---|---|
 | `/events/` | GET | everyone | Q-10 search: published, upcoming events of approved, active organizers; optional filters (keyword, category, city, date range, maximum price) are added only when used; keyset paging (20 per page); Q-15 "popular now" |
-| `/events/<id>` | GET | everyone | Event, venue, category, organizer; Q-11 ticket types with remaining seats and sales state; Q-14 "Premium" badge; capacity on the event date. Drafts only for their organizer |
+| `/events/<id>` | GET | everyone | Event, venue, category, organizer; Q-11 ticket types with remaining seats and sales state; Q-14 "Premium" badge; capacity on the event date. Drafts only for their organizer. Links to the other modules: "Buy tickets" (ticketing, shown when a type is on sale and the purchase page exists), "Save" and "Follow" (social, using its shared button macros), and the organizer's page |
 | `/events/mine` | GET | organizer | Q-12 own events with ticket types, tickets sold, revenue and "deletable"; Q-13 warning for events in the next 7 days without sales |
 | `/events/new` | GET, POST | organizer | INSERT a draft at an active venue and category; refused if the venue has no capacity for that date |
 | `/events/<id>/edit` | GET, POST | owner | UPDATE; date, venue and category can change only while no ticket exists, with capacity and sales periods checked again |
@@ -106,7 +118,7 @@ WHERE o.status = 'paid'
 
 ## 6. Testing
 
-`tests/test_events_module.py` runs through the Flask test client against the local demo database. Temporary events are deleted again and changed demo rows are restored. The 12 tests cover:
+`tests/test_events_module.py` runs through the Flask test client against the local demo database. Temporary events are deleted again and changed demo rows are restored. The 13 tests cover:
 
 - search shows only upcoming published events, keyword search, hostile keywords such as `a@b.com`, `(`, `--` or an SQL fragment, filters and keyset paging
 - draft visibility, the cancelled-event page, 404 for unknown events
@@ -116,8 +128,9 @@ WHERE o.status = 'paid'
 - capacity on the event date for adding and editing ticket types, sales ending after the event start
 - an event with sold tickets: rescheduling refused, title change allowed, sold ticket type and event cannot be removed
 - a past event cannot be cancelled
+- the links to the social module (organizer page, Save, Follow) and that the "Buy tickets" link appears only when the ticketing module provides its purchase page
 
-Result on MySQL with the team's current main: the events tests pass (12 passed), and the whole team suite passes in one run (46 passed). `sql/events_crud.sql` and `sql/events_queries.sql` also run without errors and leave the sample data unchanged.
+Result on MySQL with the team's current main (including the social module): the events tests pass (13 passed), and the whole team suite passes in one run (67 passed). `sql/events_crud.sql` and `sql/events_queries.sql` also run without errors and leave the sample data unchanged.
 
 ## 7. Screenshots
 
@@ -127,7 +140,7 @@ Taken from the running application with the demo data, logged in as organizer 3 
 
 ![Search page](screenshots/events_search.jpg)
 
-**Event page** (`/events/11`, Q-11 and Q-14): seats left and sales state per ticket type, VIP sold out, "Premium" for prices above the category average, venue capacity on the event date.
+**Event page** (`/events/11`, Q-11 and Q-14): seats left and sales state per ticket type, VIP sold out, "Premium" for prices above the category average, venue capacity on the event date; the organizer link and the "Save" and "Follow" buttons of the social module.
 
 ![Event page](screenshots/events_event_page.jpg)
 
@@ -142,3 +155,21 @@ Taken from the running application with the demo data, logged in as organizer 3 
 **New event** (`/events/new`, FR-09): the event is created as a draft.
 
 ![New event](screenshots/events_new_event.jpg)
+
+## 8. Contribution (commits by kerem-erten)
+
+| Commit | Date | Change |
+|---|---|---|
+| ebb498b | 2026-11-30 | Events sample data, CRUD and query scripts |
+| c2d7a2c | 2026-12-01 | User variables instead of %s placeholders in the SQL scripts |
+| 08c59ba | 2026-12-02 | FULLTEXT search and keyset paging; old data generator removed |
+| 42804de | 2026-12-08 | Edge cases from the review: cancel, publish, ticket types, search, new CHECKs, re-dated sample events |
+| e754d9f | 2026-12-09 | Ticket-type quotas against the venue capacity on the event date |
+| 23e3b04 | 2026-12-09 | Flask routes and pages of the events module |
+| b0de2bb | 2026-12-09 | Tests of the events module |
+| 517130c | 2026-12-09 | This Milestone 3 report with screenshots |
+| "Link event page to social and ticketing" | 2026-12-10 | Save, Follow and Buy tickets on the event page; organizer link; test |
+| "Add bulk events data generator" | 2026-12-10 | 5,000 generated events and 10,380 ticket types for the search and performance checks |
+
+The last two hashes are shown by `git log --author=kerem-erten`.
+

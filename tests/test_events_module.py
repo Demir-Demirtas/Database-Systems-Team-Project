@@ -116,6 +116,34 @@ class EventsModule(unittest.TestCase):
         self.assertEqual(self.login(ORGANIZER_9).get("/events/27").status_code, 200)
         self.assertEqual(anonymous.get("/events/999999").status_code, 404)
 
+    def test_event_page_links_to_social_and_tickets(self):
+        """Save / Follow buttons (social module) and the organizer link on the event page."""
+        client = self.login(ATTENDEE)
+        was_saved = self.sql("SELECT created_at FROM favorites WHERE user_id = 2 AND event_id = 11", one=True)
+        if was_saved:
+            self.run_sql("DELETE FROM favorites WHERE user_id = 2 AND event_id = 11")
+            self.addCleanup(self.run_sql, "INSERT INTO favorites (user_id, event_id, created_at) VALUES (2, 11, %s)",
+                            (was_saved["created_at"],))
+            self.addCleanup(self.run_sql, "DELETE FROM favorites WHERE user_id = 2 AND event_id = 11")
+        else:
+            self.addCleanup(self.run_sql, "DELETE FROM favorites WHERE user_id = 2 AND event_id = 11")
+        page = client.get("/events/11").get_data(as_text=True)
+        self.assertIn('href="/social/organizers/9"', page)
+        self.assertIn('action="/social/favorites/11"', page)
+        self.assertTrue('action="/social/follow/9"' in page or 'action="/social/unfollow/9"' in page)
+        with client.session_transaction() as s:
+            social_token = s["social_csrf"]
+        response = client.post("/social/favorites/11", data={"csrf_token": social_token, "next": "/events/11"})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.headers["Location"].endswith("/events/11"))
+        self.assertIn("Saved", client.get("/events/11").get_data(as_text=True))
+        # the purchase button appears only when the ticketing module provides tickets.buy
+        has_buy = "tickets.buy" in self.app.view_functions
+        self.assertEqual('href="/tickets/buy/11"' in page, has_buy)
+        # no social buttons for a guest, and none on a cancelled event
+        self.assertNotIn('action="/social/favorites/', self.app.test_client().get("/events/11").get_data(as_text=True))
+        self.assertNotIn('action="/social/favorites/25"', client.get("/events/25").get_data(as_text=True))
+
     # -- access control and CSRF -------------------------------------------
     def test_access_control(self):
         self.assertEqual(self.app.test_client().get("/events/new").status_code, 302)

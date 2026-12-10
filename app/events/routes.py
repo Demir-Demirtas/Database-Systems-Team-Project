@@ -19,6 +19,7 @@ from decimal import Decimal, InvalidOperation
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from mysql.connector import Error, IntegrityError
+from werkzeug.routing import BuildError
 
 from ..auth.decorators import role_required
 from ..db import get_db, query, transaction
@@ -309,8 +310,16 @@ def detail(event_id):
                         ORDER BY valid_from DESC LIMIT 1""", (event["venue_id"], event["start_time"]), one=True)
     sold = query("""SELECT COUNT(*) AS n FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
                     WHERE tt.event_id = %s""", (event_id,), one=True)["n"]
+    # Link to the purchase page of the ticketing module (FR-13) once that module provides it.
+    buy_url = None
+    if any(t["sale_state"] == "on_sale" for t in types):
+        try:
+            buy_url = url_for("tickets.buy", event_id=event_id)
+        except BuildError:
+            buy_url = None
     return render_template("events/detail.html", event=event, types=types, is_owner=is_owner,
-                           capacity=capacity["capacity"] if capacity else None, has_tickets=sold > 0)
+                           capacity=capacity["capacity"] if capacity else None, has_tickets=sold > 0,
+                           buy_url=buy_url)
 
 
 # ---------------------------------------------------------------------------
