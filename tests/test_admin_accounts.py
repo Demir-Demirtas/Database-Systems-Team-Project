@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import unittest
 from uuid import uuid4
+from secrets import choice
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app
@@ -86,6 +87,70 @@ class AdminAccounts(unittest.TestCase):
             if not self.state(uid)['is_active']:
                 with self.app.app_context():
                     execute('UPDATE users SET is_active=TRUE WHERE user_id=%s', (uid,))
+
+    def test_paid_live_tickets_protect_account(self):
+        # Dedicated fixtures: do not modify the team's existing events or orders.
+        email = f'admin-ticket-test-{uuid4().hex}@example.invalid'
+        def insert_fixture(sql, params, cleanup):
+            with self.app.app_context():
+                pk = execute(sql, params)
+            def remove():
+                with self.app.app_context():
+                    execute(cleanup, (pk,))
+            self.addCleanup(remove)
+            return pk
+
+        uid = insert_fixture(
+            'INSERT INTO users (email,password_hash,full_name) VALUES (%s,%s,%s)',
+            (email, generate_password_hash('Temporary-test-password!'), 'Temporary paid ticket attendee'),
+            'DELETE FROM users WHERE user_id=%s')
+        eid = insert_fixture(
+            """INSERT INTO events (organizer_id,venue_id,category_id,title,start_time,end_time,status)
+               VALUES (3,1,1,%s,NOW()+INTERVAL 2 DAY,NOW()+INTERVAL 2 DAY+INTERVAL 1 HOUR,'published')""",
+            (f'Admin suspension test {uuid4().hex}',), 'DELETE FROM events WHERE event_id=%s')
+        tid = insert_fixture(
+            """INSERT INTO ticket_types (event_id,name,price,quota,sales_start,sales_end)
+               VALUES (%s,'Test ticket',0,10,NOW()-INTERVAL 1 DAY,NOW()+INTERVAL 1 DAY)""",
+            (eid,), 'DELETE FROM ticket_types WHERE ticket_type_id=%s')
+        oid = insert_fixture(
+            "INSERT INTO orders (user_id,payment_method,status) VALUES (%s,'free','paid')",
+            (uid,), 'DELETE FROM orders WHERE order_id=%s')
+        code = ''.join(choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(12))
+        insert_fixture('INSERT INTO tickets (order_id,ticket_type_id,ticket_code) VALUES (%s,%s,%s)',
+                       (oid,tid,code), 'DELETE FROM tickets WHERE ticket_id=%s')
+
+        page = self.admin.get('/admin/users', query_string={'q': email})
+        self.assertIn(b'Active tickets', page.data)
+        self.assertEqual(self.post_status(uid, 0).status_code, 302)
+        self.assertTrue(self.state(uid)['is_active'])
+        with self.admin.session_transaction() as s:
+            self.assertIn('paid tickets', str(s.get('_flashes', [])))
+
+        # The protection also applies while the event is in progress.
+        with self.app.app_context():
+            execute("""UPDATE events SET created_at=NOW()-INTERVAL 2 DAY,
+                       start_time=NOW()-INTERVAL 1 HOUR,end_time=NOW()+INTERVAL 1 HOUR
+                       WHERE event_id=%s""", (eid,))
+        self.assertEqual(self.post_status(uid, 0).status_code, 302)
+        self.assertTrue(self.state(uid)['is_active'])
+
+        # A paid ticket for an ended event must not block suspension.
+        with self.app.app_context():
+            execute("UPDATE events SET end_time=NOW()-INTERVAL 1 MINUTE WHERE event_id=%s", (eid,))
+        self.assertEqual(self.post_status(uid, 0).status_code, 302)
+        self.assertFalse(self.state(uid)['is_active'])
+        self.assertEqual(self.post_status(uid, 1).status_code, 302)
+        self.assertTrue(self.state(uid)['is_active'])
+
+        # A cancelled order must not block suspension, even for a future event.
+        with self.app.app_context():
+            execute("""UPDATE events SET start_time=NOW()+INTERVAL 2 DAY,
+                       end_time=NOW()+INTERVAL 2 DAY+INTERVAL 1 HOUR WHERE event_id=%s""", (eid,))
+            execute("UPDATE orders SET status='cancelled',cancelled_at=NOW() WHERE order_id=%s", (oid,))
+        self.assertEqual(self.post_status(uid, 0).status_code, 302)
+        self.assertFalse(self.state(uid)['is_active'])
+        self.assertEqual(self.post_status(uid, 1).status_code, 302)
+        self.assertTrue(self.state(uid)['is_active'])
 
     def test_access_and_csrf(self):
         self.assertEqual(self.admin.post('/admin/users/0/status', data={'active':'0'}).status_code, 403)
