@@ -200,7 +200,7 @@ SQL = {
     "REVOKE_PROFILE": (
         "UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
         "WHERE user_id = %s AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM events e "
-        "WHERE e.organizer_id = %s AND e.status = 'published' AND e.start_time > NOW())"),
+        "WHERE e.organizer_id = %s AND e.status = 'published' AND e.end_time > NOW())"),
     "REVOKE_ROLE": "UPDATE users SET role = 'attendee' WHERE user_id = %s AND role = 'organizer'",
 }
 
@@ -705,7 +705,7 @@ def test_flask_accounts():
     cur.execute("SELECT email FROM users WHERE user_id = 3")
     login(org, cur.fetchone()["email"])
     r = org.post("/auth/account/delete", data={"password": PW}, follow_redirects=True)
-    check("organizer with upcoming events cannot delete the account", b"upcoming published events" in r.data)
+    check("organizer with upcoming events cannot delete the account", b"ongoing published events" in r.data)
     r = admin.post("/auth/account/deactivate", data={"password": PW}, follow_redirects=True)
     check("admin cannot close the own account", b"Administrator accounts" in r.data)
 
@@ -733,6 +733,29 @@ def test_flask_accounts():
     cur.execute("SELECT (SELECT COUNT(*) FROM users WHERE email = 'temp@example.com') AS users, "
                 "(SELECT COUNT(*) FROM organizer_applications a WHERE a.organization_name = 'Temp Org') AS apps")
     check("user with no orders or events is deleted, applications cascade", cur.fetchone() == {"users": 0, "apps": 0})
+
+    # an organizer whose event is running right now keeps the role and the account
+    cur.execute("INSERT INTO events (event_id, organizer_id, venue_id, category_id, title, start_time, end_time, "
+                "status, created_at) VALUES (95, 9, 1, 1, 'Running now', NOW() - INTERVAL 1 HOUR, "
+                "NOW() + INTERVAL 2 HOUR, 'published', '2026-08-01 10:00:00')")
+    r = admin.post("/auth/organizers/9/revoke", follow_redirects=True)
+    cur.execute("SELECT role FROM users WHERE user_id = 9")
+    check("organizer with an ongoing event cannot be revoked", b"Not revoked" in r.data
+          and cur.fetchone()["role"] == "organizer")
+    g = app.test_client()
+    cur.execute("SELECT email FROM users WHERE user_id = 9")
+    login(g, cur.fetchone()["email"])
+    r = g.post("/auth/account/deactivate", data={"password": PW}, follow_redirects=True)
+    check("organizer with an ongoing event cannot deactivate the account", b"ongoing published events" in r.data)
+    cur.execute("DELETE FROM events WHERE event_id = 95")
+
+    # very long input is refused with a message, not a server error
+    h = app.test_client()
+    cur.execute("SELECT email FROM users WHERE user_id = 14")
+    login(h, cur.fetchone()["email"])
+    r = h.post("/auth/organizer-apply", data={"organization_name": "Uzun", "description": "ş" * 40000})
+    check("40,000-character description is refused with a message", r.status_code == 200
+          and b"at most 2,000 characters" in r.data)
 
     # a paid order for an upcoming event blocks closing the account until it is cancelled
     cur.execute("INSERT INTO ticket_types (ticket_type_id, event_id, name, price, quota, sales_start, sales_end) "
