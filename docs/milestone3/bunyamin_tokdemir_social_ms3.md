@@ -121,7 +121,7 @@ in `protect_social_forms()`.
 |---|---|---|---|---|---|---|
 | `/social/feed` | GET | `feed()` | FR-19 | logged-in user | Q-S1 (followed organizers' upcoming events, 20 per page) + Q-S3 (recommendations) | Implemented |
 | `/social/favorites` | GET | `favorites()` | FR-18 | owner | Q-S2, newest first, 20 per page | Implemented |
-| `/social/favorites/<event_id>` | POST | `save_event()` | FR-18 | logged-in user | INSERT … SELECT: only upcoming published events of approved active organizers | Implemented |
+| `/social/favorites/<event_id>` | POST | `save_event()` | FR-18 | logged-in user | INSERT … SELECT: only upcoming published events of other approved, active organizers | Implemented |
 | `/social/favorites/<event_id>/remove` | POST | `remove_event()` | FR-18 | owner | DELETE keyed by the session user | Implemented |
 | `/social/following` | GET | `following()` | FR-17 | owner | followed organizers + organizers to discover | Implemented |
 | `/social/follow/<organizer_id>` | POST | `follow()` | FR-17 | logged-in user | INSERT … SELECT: approved active organizer, not self, no duplicate | Implemented |
@@ -164,7 +164,7 @@ WHERE u.user_id = %s AND u.is_active = TRUE
 ```
 
 Application flow (FR-20): `GET /social/dashboard` → `role_required("organizer")` → the profile must
-still be `approved` (else 403) → Q-S5 and Q-S4 run with the session user's id → `_build_dashboard()`
+still be `approved` (else 403) → Q-S5, Q-S4 and Q-S6 run with the session user's id → `_build_dashboard()`
 groups the per-ticket-type rows by event and adds totals → `dashboard.html`.
 
 ### Complex queries (Q-S1 … Q-S6 = report Q-20 … Q-25)
@@ -176,7 +176,7 @@ groups the per-ticket-type rows by event and adds totals → `dashboard.html`.
 | Q-S3 | Recommendations from saved categories | EXISTS + two NOT EXISTS; excludes saved events, followed organizers and the user's own events |
 | Q-S4 | Sales, revenue, seats, check-ins per ticket type | LEFT JOINs with the paid filter in ON, COUNT, conditional SUM, COALESCE, NULLIF, GROUP BY |
 | Q-S5 | Favorites per event and follower count | two correlated COUNT subqueries (avoids row multiplication) |
-| Q-S6 | Upcoming events with no paid ticket | NOT EXISTS over ticket_types → tickets → paid orders |
+| Q-S6 | Saved but not bought: upcoming events whose savers hold no paid ticket yet, with the conversion rate | derived table with a correlated EXISTS on event and user, GROUP BY, HAVING, conditional aggregation |
 
 ## 5. Changes since Milestone 2
 
@@ -185,7 +185,8 @@ groups the per-ticket-type rows by event and adds totals → `dashboard.html`.
 | Q-S2 saved list | Hid events whose organizer was suspended or revoked | Shows them with an "Organizer unavailable" badge | Users can see and remove every row they own, as stated in the M2 design. |
 | Q-S3 recommendations | Excluded saved events and followed organizers | Also excludes the user's own events | Organizers are not recommended their own events. |
 | Q-S4 | Ordered by event_id | Ordered by start_time DESC; also returns price and start_time | Newest events first on the dashboard. |
-| Saving | Any published event | Only upcoming published events can be saved; past and cancelled ones stay in the list | Saving an event that is already over has no use. |
+| Saving | Any published event | Only upcoming published events of other organizers can be saved; past and cancelled ones stay in the list | Saving an event that is already over, or one's own event, has no use. |
+| Q-S6 (Q-25) | Upcoming events with no paid ticket | Upcoming events saved by users who have not bought a ticket, with the conversion rate | Q-13 in the events module already lists events without sales; Q-S6 now adds a measure that only the social data can give. |
 | Sample data | Small fixture built inside `data.sql` | Explicit, timestamped rows from `scripts/generate_social_data.py` | Follows the team's sample-data ID plan and gives realistic creation times. |
 | `social_crud.sql` | Demo pair fixed to user 11 / organizer 10 | Demo pair chosen dynamically; only rows the script created are deleted | The script works with any sample data and always restores it. |
 | FR-17 organizer page | — | `/social/organizers/<id>` | M1 FR-17 asks for a public organizer page with upcoming events and follower count. |
@@ -206,11 +207,11 @@ and `data.sql`, runs 20 tests and drops the database at the end:
   - Q-S3 returns [12, 16, 20, 24] for user 2 and never an organizer's own events.
   - Q-S4 matches the paid-ticket count, revenue and remaining seats for every ticket type, including zero-sales rows.
   - Q-S5 counts are not multiplied.
-  - Q-S6 events really have no paid ticket.
+  - Q-S6 matches an independent count of savers with and without a paid ticket, for every organizer.
 - **Routes:**
   - Guests are redirected to login and can see organizer pages.
   - CSRF is checked (403 without a token).
-  - Duplicate follows and self-follows are refused; draft, past, cancelled and unknown events can't be saved.
+  - Duplicate follows and self-follows are refused; draft, past, cancelled, unknown and own events can't be saved.
   - Nobody can remove another user's favorite.
   - Open redirects are refused.
   - Paging works (page 2 of a 26-item list shows 6 items).
