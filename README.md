@@ -31,11 +31,13 @@ sql/
   schema.sql         creates the database and all tables
   data.sql           sample data, one section per member (see "Sample data ID plan")
   generated_venues_data.sql  optional extra venues 11–200 and categories 9–12 (demo only)
+  generated_events_data.sql  optional extra events 31–5030 and ticket types 61–10440 (demo only)
   <module>_crud.sql  CRUD statements of each module, runnable in the MySQL client
   <module>_queries.sql  complex queries planned in Milestone 2
 scripts/
   create_user.py     creates a user with a hashed password (e.g., an extra admin)
   generate_venues_data.py  writes sql/generated_venues_data.sql
+  generate_events_data.py  writes sql/generated_events_data.sql
   generate_social_data.py  rewrites the follows/favorites section of sql/data.sql (--output: bulk file)
 tests/               test_accounts_module.py, test_admin_*.py, test_social_module.py (see "Tests")
 docs/
@@ -135,6 +137,8 @@ so every section can reference the others without guessing.
 Users 5–8 are special test cases: do not reference them in other sections (5 and 6 are not organizers,
 7 is deactivated, 8 is deleted). `sql/generated_venues_data.sql` adds venues 11–200 and categories
 9–12; load it only into a demo database, after `data.sql`, never before running the tests.
+`sql/generated_events_data.sql` adds events 31–5030 and ticket types 61–10440 at those venues; load it
+after `generated_venues_data.sql`, also only into a demo database.
 Every row must satisfy the constraints in `schema.sql`; check with a fresh load:
 
 ```bash
