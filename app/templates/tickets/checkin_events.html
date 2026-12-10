@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "tickets/_macros.html" import checkin_badge, pager with context %}
+{% block title %}Check-in{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Check-in</h1>
+<p class="text-body-secondary">Choose one of your published events. Check-in is open from 3 hours before the start until the end.</p>
+
+{% if events %}
+  <div class="list-group">
+    {% for e in events %}
+      <a class="list-group-item list-group-item-action d-flex flex-wrap justify-content-between align-items-center gap-2"
+         href="{{ url_for('tickets.checkin', event_id=e.event_id) }}">
+        <div class="min-w-0">
+          <div class="fw-semibold">{{ e.title }} {{ checkin_badge(e.checkin_state) }}</div>
+          <div class="small text-body-secondary">{{ e.start_time|tickets_dt }} · {{ e.venue }}, {{ e.city }}</div>
+        </div>
+        <span class="small text-body-secondary">{{ e.checked_in }} / {{ e.sold }} checked in</span>
+      </a>
+    {% endfor %}
+  </div>
+  {{ pager('tickets.checkin_events', page, has_next) }}
+{% else %}
+  <div class="alert alert-light border">You have no published events yet.</div>
+{% endif %}
+
+{% if cancellations %}
+  <h2 class="h5 mt-4">Cancellations</h2>
+  <p class="small text-body-secondary">Orders cancelled by buyers, or because the event was cancelled. Refunds are the ticket prices of those orders.</p>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Event</th><th class="text-end">Orders</th><th class="text-end">Cancelled</th><th class="text-end">Rate</th><th class="text-end">Refunded</th></tr></thead>
+      <tbody>
+        {% for c in cancellations %}
+          <tr>
+            <td>{{ c.title }}{% if c.status == 'cancelled' %} <span class="badge text-bg-danger">Cancelled</span>{% endif %}
+                <div class="small text-body-secondary">{{ c.start_time|tickets_dt }}</div></td>
+            <td class="text-end">{{ c.orders }}</td>
+            <td class="text-end">{{ c.cancelled_orders }}</td>
+            <td class="text-end">{{ '%.1f %%'|format(c.cancel_rate_pct) }}</td>
+            <td class="text-end">₺{{ '{:,.2f}'.format(c.refunded_amount) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}
+{% endblock %}

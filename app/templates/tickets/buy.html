@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% from "tickets/_macros.html" import event_link with context %}
+{% block title %}Buy tickets · {{ event.title }}{% endblock %}
+{% block content %}
+<h1 class="h3 mb-1">{{ event_link(event.event_id, event.title) }}</h1>
+<p class="text-body-secondary mb-3">
+  {{ event.start_time|tickets_dt }} – {{ event.end_time|tickets_dt('%H:%M') }} ·
+  {{ event.venue }}, {{ event.address }}, {{ event.city }} · by {{ event.organization_name }}
+</p>
+
+{% if blocked %}<div class="alert alert-secondary">{{ blocked }}</div>{% endif %}
+
+<form method="post">
+  <input type="hidden" name="csrf_token" value="{{ tickets_csrf_token() }}">
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead><tr><th>Type</th><th class="text-end">Price</th><th class="text-end">Seats left</th><th>Sales</th><th style="width: 7rem">Tickets</th></tr></thead>
+      <tbody>
+        {% for t in types %}
+          {% set left = t.remaining if t.remaining > 0 else 0 %}
+          {% set can_buy = not blocked and t.on_sale and left > 0 %}
+          <tr>
+            <td>{{ t.name }}</td>
+            <td class="text-end">{{ t.price|tickets_money }}</td>
+            <td class="text-end">{{ left }} / {{ t.quota }}</td>
+            <td class="small">
+              {% if left == 0 %}<span class="badge text-bg-danger">Sold out</span>
+              {% elif t.on_sale %}<span class="text-body-secondary">until {{ t.sales_end|tickets_dt }}</span>
+              {% elif t.not_started %}<span class="text-body-secondary">from {{ t.sales_start|tickets_dt }}</span>
+              {% else %}<span class="text-body-secondary">Sales closed</span>{% endif %}
+            </td>
+            <td>
+              {% if can_buy %}
+                {% set chosen = form.get('qty_' ~ t.ticket_type_id, '0') %}
+                <select class="form-select form-select-sm" name="qty_{{ t.ticket_type_id }}" aria-label="Number of {{ t.name }} tickets">
+                  {% for n in range(0, [left, max_tickets]|min + 1) %}
+                    <option value="{{ n }}" {{ 'selected' if chosen == n|string }}>{{ n }}</option>
+                  {% endfor %}
+                </select>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="text-body-secondary">No ticket types yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if not blocked %}
+    <div class="row g-2 align-items-end">
+      <div class="col-sm-6 col-lg-4">
+        <label class="form-label" for="payment_method">Payment method</label>
+        <select class="form-select" id="payment_method" name="payment_method">
+          {% for value, label in payment_labels.items() %}
+            <option value="{{ value }}" {{ 'selected' if form.get('payment_method') == value }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-sm-6 col-lg-4">
+        <button type="submit" class="btn btn-primary">Buy tickets</button>
+      </div>
+    </div>
+    <p class="small text-body-secondary mt-2">Up to {{ max_tickets }} tickets per order, all for this event. No real payment is taken; free tickets need no payment method.</p>
+  {% endif %}
+</form>
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "tickets/_macros.html" import order_badge, event_link with context %}
+{% block title %}Order #{{ order.order_id }}{% endblock %}
+{% block content %}
+<a class="btn btn-link px-0 mb-2" href="{{ url_for('tickets.index') }}">&larr; My tickets</a>
+<h1 class="h3 mb-1">{{ event_link(order.event_id, order.title) }}</h1>
+<p class="text-body-secondary mb-3">{{ order.start_time|tickets_dt }} · {{ order.venue }}, {{ order.city }} {{ order_badge(order) }}</p>
+
+<div class="row g-3 mb-3">
+  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Order</div>#{{ order.order_id }}</div></div>
+  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Bought</div>{{ order.created_at|tickets_dt }}</div></div>
+  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Total</div>{{ order.total_amount|tickets_money }}</div></div>
+  <div class="col-sm-6 col-lg-3"><div class="border rounded p-2"><div class="small text-body-secondary">Payment</div>{{ payment_labels.get(order.payment_method, 'Free') }}</div></div>
+</div>
+
+{% if order.status == 'cancelled' %}
+  <div class="alert alert-secondary">This order was cancelled on {{ order.cancelled_at|tickets_dt }}. Its tickets are no longer valid.</div>
+{% endif %}
+
+<div class="table-responsive">
+  <table class="table align-middle">
+    <thead><tr><th>Ticket code</th><th>Type</th><th class="text-end">Price</th><th>Entrance</th></tr></thead>
+    <tbody>
+      {% for t in tickets %}
+        <tr>
+          <td><code class="fs-6 {{ 'text-decoration-line-through text-body-secondary' if order.status == 'cancelled' }}">{{ t.ticket_code }}</code></td>
+          <td>{{ t.ticket_type }}</td>
+          <td class="text-end">{{ t.price|tickets_money }}</td>
+          <td>{% if t.checked_in_at %}Checked in {{ t.checked_in_at|tickets_dt }}{% elif order.status == 'paid' %}<span class="text-body-secondary">Not used</span>{% else %}—{% endif %}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if can_cancel %}
+  <form method="post" action="{{ url_for('tickets.cancel', order_id=order.order_id) }}"
+        onsubmit="return confirm('Cancel this order? All of its tickets will become invalid.')">
+    <input type="hidden" name="csrf_token" value="{{ tickets_csrf_token() }}">
+    <button type="submit" class="btn btn-outline-danger">Cancel order</button>
+  </form>
+  <p class="small text-body-secondary mt-2">Orders can be cancelled until the event starts, as long as no ticket has been used.</p>
+{% endif %}
+{% endblock %}

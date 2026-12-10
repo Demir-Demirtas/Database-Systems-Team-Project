@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "tickets/_macros.html" import checkin_badge, pager with context %}
+{% block title %}Check-in · {{ event.title }}{% endblock %}
+{% block content %}
+<a class="btn btn-link px-0 mb-2" href="{{ url_for('tickets.checkin_events') }}">&larr; My events</a>
+<h1 class="h3 mb-1">{{ event.title }}</h1>
+<p class="text-body-secondary mb-3">
+  {{ event.start_time|tickets_dt }} – {{ event.end_time|tickets_dt('%H:%M') }} · {{ event.venue }}, {{ event.city }}
+  {{ checkin_badge(event.checkin_state) }}
+</p>
+
+{% if event.checkin_state == 'not_open' %}
+  <div class="alert alert-secondary">Check-in opens at {{ event.checkin_opens|tickets_dt }}.</div>
+{% endif %}
+
+<form method="post" class="row g-2 align-items-end mb-4" autocomplete="off">
+  <input type="hidden" name="csrf_token" value="{{ tickets_csrf_token() }}">
+  <div class="col-sm-8 col-lg-5">
+    <label class="form-label" for="code">Ticket code</label>
+    <input class="form-control form-control-lg font-monospace text-uppercase" id="code" name="code"
+           maxlength="20" placeholder="12-character code" required autofocus>
+  </div>
+  <div class="col-sm-4 col-lg-2">
+    <button type="submit" class="btn btn-primary btn-lg w-100">Check in</button>
+  </div>
+</form>
+
+<p class="mb-4">
+  <span class="fs-5 fw-semibold">{{ counts.checked_in }} / {{ counts.sold }}</span> valid tickets checked in.
+  <a class="small ms-2" href="{{ url_for('social.dashboard') }}">Check-in rate per ticket type on the dashboard</a>
+</p>
+
+<h2 class="h5">Attendees</h2>
+{% if attendees %}
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Name</th><th>E-mail</th><th>Type</th><th>Code</th><th>Checked in</th></tr></thead>
+      <tbody>
+        {% for a in attendees %}
+          <tr>
+            <td>{{ a.full_name }}</td>
+            <td class="small">{{ a.email }}</td>
+            <td>{{ a.ticket_type }}</td>
+            {# Only the end of the code is shown, so the list cannot be used to get people in (NFR-08). #}
+            <td><code>••••••••{{ a.ticket_code[-4:] }}</code></td>
+            <td>{% if a.checked_in_at %}{{ a.checked_in_at|tickets_dt }}{% else %}<span class="text-body-secondary">—</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager('tickets.checkin', page, has_next, event_id=event.event_id) }}
+{% elif page == 1 %}
+  <p class="text-body-secondary">No tickets sold yet.</p>
+{% else %}
+  <p class="text-body-secondary">No more attendees. <a href="{{ url_for('tickets.checkin', event_id=event.event_id) }}">Back to the first page</a></p>
+{% endif %}
+{% endblock %}
