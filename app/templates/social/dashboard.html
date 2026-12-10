@@ -24,11 +24,35 @@
 </div>
 <p class="small text-body-secondary">Sales and revenue count paid orders only; cancelled orders are excluded. Followers and favorites count active accounts.</p>
 
-{% if no_sales %}
-  <div class="alert alert-warning">
-    <strong>Upcoming events without any paid ticket:</strong>
-    {% for e in no_sales %}{{ event_title(e) }} ({{ e.start_time|social_dt('%d %b %Y') }}){{ ', ' if not loop.last }}{% endfor %}
-  </div>
+{% if saved_not_bought %}
+  <section class="card border-warning mb-4" aria-labelledby="saved-not-bought">
+    <div class="card-body pb-0">
+      <h2 id="saved-not-bought" class="h6 mb-1">Saved but not bought yet</h2>
+      <p class="small text-body-secondary mb-2">Upcoming events that users saved to their favorites without buying a ticket.</p>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col" class="ps-3">Event</th><th scope="col" class="text-end">Saved by</th>
+            <th scope="col" class="text-end">With a ticket</th><th scope="col" class="text-end">Without a ticket</th>
+            <th scope="col" class="text-end pe-3">Conversion</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in saved_not_bought %}
+            <tr>
+              <td class="ps-3">{{ event_title(e) }}<div class="small text-body-secondary">{{ e.start_time|social_dt }}</div></td>
+              <td class="text-end">{{ e.savers }}</td>
+              <td class="text-end">{{ e.savers_with_ticket }}</td>
+              <td class="text-end fw-semibold">{{ e.savers_without_ticket }}</td>
+              <td class="text-end pe-3">{{ '%.1f%%'|format(e.conversion_pct) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
 {% endif %}
 
 <h2 class="h5">Sales per event and ticket type</h2>

@@ -44,7 +44,7 @@ WHERE u.user_id = %s AND u.is_active = TRUE
   AND NOT EXISTS (SELECT 1 FROM follows f
                   WHERE f.user_id = u.user_id AND f.organizer_id = op.user_id)"""
 
-# C: save — only an upcoming, published event of an approved, active organizer.
+# C: save — only an upcoming, published event of an approved, active organizer, not the user's own.
 SAVE = """INSERT INTO favorites (user_id, event_id)
 SELECT u.user_id, e.event_id
 FROM users u
@@ -54,6 +54,7 @@ JOIN users owner ON owner.user_id = op.user_id
 WHERE u.user_id = %s AND u.is_active = TRUE
   AND e.status = 'published' AND e.start_time > NOW()
   AND op.status = 'approved' AND owner.is_active = TRUE
+  AND e.organizer_id <> u.user_id
   AND NOT EXISTS (SELECT 1 FROM favorites f
                   WHERE f.user_id = u.user_id AND f.event_id = e.event_id)"""
 
@@ -139,17 +140,27 @@ FROM events e
 WHERE e.organizer_id = %s
 ORDER BY e.event_id"""
 
-# Q-S6 (Q-25): upcoming published events without any paid ticket.
-Q_S6 = """SELECT e.event_id, e.title, e.start_time
+# Q-S6 (Q-25): saved but not bought — upcoming events whose active savers hold no paid ticket for them.
+# The correlated EXISTS marks each favorite as converted or not; grouping then gives savers,
+# savers with a ticket and the conversion rate per event.
+Q_S6 = """SELECT e.event_id, e.title, e.start_time,
+       COUNT(*)                                        AS savers,
+       SUM(s.has_ticket)                               AS savers_with_ticket,
+       COUNT(*) - SUM(s.has_ticket)                    AS savers_without_ticket,
+       ROUND(100.0 * SUM(s.has_ticket) / COUNT(*), 1)  AS conversion_pct
 FROM events e
+JOIN (SELECT f.event_id, f.user_id,
+             EXISTS (SELECT 1
+                     FROM tickets t
+                     JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                     JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                     WHERE tt.event_id = f.event_id AND o.user_id = f.user_id) AS has_ticket
+      FROM favorites f
+      JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE) s ON s.event_id = e.event_id
 WHERE e.organizer_id = %s AND e.status = 'published' AND e.start_time > NOW()
-  AND NOT EXISTS (
-      SELECT 1 FROM ticket_types tt
-      JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
-      JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
-      WHERE tt.event_id = e.event_id
-  )
-ORDER BY e.start_time, e.event_id
+GROUP BY e.event_id, e.title, e.start_time
+HAVING savers_without_ticket > 0
+ORDER BY savers_without_ticket DESC, e.start_time, e.event_id
 LIMIT %s OFFSET %s"""
 
 # R: organizers the user follows, with current availability and upcoming event count.
@@ -329,7 +340,7 @@ def save_event(event_id):
     elif query("SELECT 1 AS x FROM events WHERE event_id = %s", (event_id,), one=True) is None:
         abort(404)
     else:
-        flash("Only upcoming, published events of active organizers can be saved.", "warning")
+        flash("Only upcoming, published events of other active organizers can be saved.", "warning")
     return _back("social.favorites")
 
 
@@ -454,6 +465,6 @@ def dashboard():
     followers = interest[0]["active_user_followers"] if interest else query(
         "SELECT COUNT(*) AS n FROM follows f JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE "
         "WHERE f.organizer_id = %s", (uid,), one=True)["n"]
-    no_sales = query(Q_S6, (uid, PAGE_SIZE, 0))
+    saved_not_bought = query(Q_S6, (uid, PAGE_SIZE, 0))
     return render_template("social/dashboard.html", profile=profile, events=events, totals=totals,
-                           followers=followers, no_sales=no_sales)
+                           followers=followers, saved_not_bought=saved_not_bought)

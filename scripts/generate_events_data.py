@@ -1,0 +1,223 @@
+"""Generate a large, consistent set of events and ticket types (owner: Mustafa Kerem Erten).
+
+Writes sql/generated_events_data.sql: plain INSERT ... VALUES statements, deterministic (fixed seed).
+It is optional demo data for the search and performance checks (NFR-05) and is loaded only into a
+demo database, after sql/data.sql and sql/generated_venues_data.sql (it uses venues 11-200):
+
+    mysql -u root -p < sql/schema.sql
+    mysql -u root -p data_menders < sql/data.sql
+    mysql -u root -p data_menders < sql/generated_venues_data.sql
+    mysql -u root -p data_menders < sql/generated_events_data.sql
+
+Venues, their capacities and the categories are read from those two SQL files, so the output always
+matches them. Rules kept for every row (the same ones the application enforces):
+- organizers 3, 4, 9, 10 (the approved organizers of the seed); created_at after their accounts
+- only active venues and categories; the total quota fits the venue capacity on the event date
+- created_at <= sales_start < sales_end <= start_time < end_time; created_at never in the future
+- drafts are always upcoming; cancelled events have cancelled_at between created_at and the start
+No database connection or password is needed.
+
+Usage:  python scripts/generate_events_data.py [--events 5000] [--output sql/generated_events_data.sql]
+"""
+import argparse
+import random
+import re
+from datetime import datetime, timedelta
+from pathlib import Path
+
+SEED = 3022026
+ROOT = Path(__file__).resolve().parents[1]
+FIRST_EVENT_ID = 31            # 1-30 are in sql/data.sql
+FIRST_TYPE_ID = 61             # 1-60 are in sql/data.sql
+ORGANIZERS = (3, 4, 9, 10)
+EARLIEST_CREATED = datetime(2026, 10, 1, 9, 0)     # after every organizer account (latest: 2026-09-26)
+GENERATED_AT = datetime(2026, 12, 9, 18, 0)       # created_at / cancelled_at are never later than this
+PAST_FROM, PAST_TO = datetime(2026, 10, 20), datetime(2026, 12, 6)
+FUTURE_FROM, FUTURE_TO = datetime(2026, 12, 12), datetime(2027, 12, 20)
+
+# category name -> (title patterns, duration in hours (min, max), base price range, free chance)
+STYLE = {
+    "Concert": (["{a} Live", "{a} in Concert", "An Evening with {a}", "{t} Night"], (2, 4), (150, 900), 0.02),
+    "Theatre": (["{p}", "{p} (New Staging)", "{p}: Premiere"], (2, 3), (120, 500), 0.02),
+    "Workshop": (["{t} Workshop", "Introduction to {t}", "{t} for Beginners", "Hands-on {t}"], (2, 6), (100, 600), 0.05),
+    "Festival": (["{c} {t} Festival", "{t} Days", "{c} Summer Festival"], (6, 12), (150, 1200), 0.05),
+    "Exhibition": (["{t} Exhibition", "The Art of {t}", "{a}: Retrospective"], (6, 9), (40, 250), 0.30),
+    "Stand-up": (["{a} Stand-up", "Comedy Night with {a}", "Open Mic Night"], (1, 3), (100, 450), 0.03),
+    "Sports": (["{c} {s} Cup", "{s} Tournament", "{c} {s} Challenge"], (2, 6), (50, 400), 0.10),
+    "Conference": (["{t} Conference", "{t} Summit", "{c} {t} Forum"], (4, 9), (200, 1500), 0.05),
+    "Cinema": (["{f} Screening", "Classic Film Night: {f}", "Open-air Cinema: {f}"], (2, 3), (60, 250), 0.10),
+    "Networking": (["{t} Meetup", "{c} {t} Networking", "Founders and {t}"], (2, 4), (0, 300), 0.35),
+    "Literature": (["Reading Night: {w}", "Meet the Author: {w}", "{t} Book Club"], (1, 3), (0, 200), 0.40),
+}
+DEFAULT_STYLE = (["{t} Event"], (2, 4), (100, 400), 0.05)
+ARTISTS = ["Deniz Aksoy", "Mira Kaya", "The Blue Notes", "Kuzey Band", "Selin Arda", "Atlas Quartet", "Lale Duo",
+           "Barış Tan", "Night Owls", "Ece Demir", "Orkestra Ada", "Poyraz Trio", "Yakamoz", "Defne Ensemble"]
+TOPICS = ["Photography", "Pottery", "Creative Writing", "Film", "Street Food", "Electronic Music", "Painting",
+          "Robotics", "Coffee", "Typography", "Dance", "Board Games", "Jazz", "Data Science", "Design",
+          "Sustainability", "Startups", "Calligraphy", "Ceramics", "Chess"]
+PLAYS = ["The Lighthouse", "A Midsummer Night's Dream", "Hamlet", "The Seagull", "Waiting for the Train",
+         "The Glass Room", "Kerem and Aslı", "Twelfth Night", "The Last Ferry"]
+FILMS = ["Cinema Paradiso", "The Bicycle Thief", "Winter Sleep", "Amélie", "Modern Times", "Spirited Away"]
+WRITERS = ["Orhan Pamuk", "Elif Şafak", "Sabahattin Ali", "Yaşar Kemal", "Sait Faik", "Oğuz Atay"]
+SPORTS = ["Basketball", "Chess", "Table Tennis", "Running", "Climbing", "Volleyball"]
+SENTENCES = ["Doors open one hour before the start.", "Seats are limited, so book early.",
+             "Suitable for all ages.", "Organized by a local team.", "Bring your ticket code to the entrance.",
+             "Refreshments are available at the venue.", "The programme may change slightly."]
+TIERS = [  # name, price factor, share of the quota, chance to be offered
+    ("Standard", 1.0, 0.6, 1.0), ("Student", 0.6, 0.2, 0.6), ("Early Bird", 0.8, 0.15, 0.3), ("VIP", 2.5, 0.1, 0.25)]
+
+
+def read_sql_rows(path, table):
+    """Rows of every INSERT INTO <table> ... VALUES block in a seed file, as lists of raw values."""
+    text = Path(path).read_text(encoding="utf-8")
+    rows = []
+    for block in re.finditer(r"INSERT INTO " + table + r"\b.*?VALUES(.*?);", text, re.S):
+        for m in re.finditer(r"\(((?:'(?:[^']|'')*'|[^()'])*)\)", block.group(1)):
+            rows.append([v.strip() for v in re.findall(r"\s*('(?:[^']|'')*'|[^,]+)", m.group(1))])
+    return rows
+
+
+def unquote(value):
+    return value[1:-1].replace("''", "'") if value.startswith("'") else value
+
+
+def load_parents():
+    files = [ROOT / "sql" / "data.sql", ROOT / "sql" / "generated_venues_data.sql"]
+    venues, capacities, categories = {}, {}, {}
+    for f in files:
+        for r in read_sql_rows(f, "venues"):
+            venues[int(r[0])] = {"name": unquote(r[1]), "city": unquote(r[3]), "active": r[5].upper() == "TRUE"}
+        for r in read_sql_rows(f, "venue_capacities"):
+            start = datetime.strptime(unquote(r[1]), "%Y-%m-%d %H:%M:%S")
+            capacities.setdefault(int(r[0]), []).append((start, int(r[2])))
+        for r in read_sql_rows(f, "event_categories"):
+            categories[int(r[0])] = {"name": unquote(r[1]), "active": r[-1].upper() == "TRUE"}
+    for periods in capacities.values():
+        periods.sort()
+    return venues, capacities, categories
+
+
+def capacity_on(periods, when):
+    """Capacity on a date: the latest period that started by then (None if none)."""
+    current = None
+    for start, cap in periods:
+        if start <= when:
+            current = cap
+    return current
+
+
+def q(value):
+    return "'" + value.replace("\\", "\\\\").replace("'", "''") + "'"
+
+
+def dt(value):
+    return q(value.strftime("%Y-%m-%d %H:%M:%S"))
+
+
+def random_time(rng, low, high):
+    """A random time between two datetimes, rounded to a quarter hour."""
+    minutes = int((high - low).total_seconds() // 60)
+    value = low + timedelta(minutes=rng.randint(0, max(minutes, 0)))
+    return value.replace(minute=value.minute - value.minute % 15, second=0)
+
+
+def make_title(rng, category, city):
+    patterns = STYLE.get(category, DEFAULT_STYLE)[0]
+    return rng.choice(patterns).format(a=rng.choice(ARTISTS), t=rng.choice(TOPICS), p=rng.choice(PLAYS),
+                                       f=rng.choice(FILMS), w=rng.choice(WRITERS), s=rng.choice(SPORTS), c=city)
+
+
+def generate(count, rng):
+    venues, capacities, categories = load_parents()
+    venue_ids = [v for v, info in sorted(venues.items()) if info["active"] and v in capacities]
+    category_ids = [c for c, info in sorted(categories.items()) if info["active"]]
+    events, types = [], []
+    type_id = FIRST_TYPE_ID
+    for n in range(count):
+        event_id = FIRST_EVENT_ID + n
+        past = rng.random() < 0.25
+        roll = rng.random()
+        status = "published" if past or roll < 0.85 else ("draft" if roll < 0.93 else "cancelled")
+        if status == "cancelled" and rng.random() < 0.3:
+            past = True
+        start = random_time(rng, *((PAST_FROM, PAST_TO) if past else (FUTURE_FROM, FUTURE_TO)))
+        start = start.replace(hour=rng.choice([10, 11, 14, 17, 18, 19, 20, 21]))
+        category_id = rng.choice(category_ids)
+        category = categories[category_id]["name"]
+        _, (hmin, hmax), (pmin, pmax), free_chance = STYLE.get(category, DEFAULT_STYLE)
+        end = start + timedelta(hours=rng.randint(hmin, hmax))
+
+        venue_id = rng.choice(venue_ids)
+        capacity = capacity_on(capacities[venue_id], start)
+        while capacity is None or capacity < 20:          # every generated venue has a 2026-01-01 period
+            venue_id = rng.choice(venue_ids)
+            capacity = capacity_on(capacities[venue_id], start)
+
+        latest_created = min(start - timedelta(days=3), GENERATED_AT)
+        created = random_time(rng, EARLIEST_CREATED, max(latest_created, EARLIEST_CREATED))
+        cancelled = "NULL"
+        if status == "cancelled":
+            latest_cancel = min(start - timedelta(hours=1), GENERATED_AT)
+            if latest_cancel <= created:
+                status = "published"
+            else:
+                cancelled = dt(random_time(rng, created + timedelta(minutes=15), latest_cancel))
+        city = venues[venue_id]["city"]
+        title = make_title(rng, category, city)
+        description = " ".join(rng.sample(SENTENCES, 2))
+        events.append(f"({event_id}, {rng.choice(ORGANIZERS)}, {venue_id}, {category_id}, {q(title)}, {q(description)}, "
+                      f"{dt(start)}, {dt(end)}, '{status}', {dt(created)}, {cancelled})")
+
+        if status == "draft" and rng.random() < 0.3:
+            continue                                       # some drafts have no ticket type yet
+        offered = [t for t in TIERS if rng.random() < t[3]] or [TIERS[0]]
+        offered = offered[:3]
+        total_share = sum(t[2] for t in offered)
+        budget = int(capacity * rng.uniform(0.3, 0.9))     # seats offered stay within the capacity
+        free = rng.random() < free_chance
+        base_price = 0 if free else rng.randrange(max(pmin, 10), pmax + 1, 5)
+        sales_start = random_time(rng, created, max(created, start - timedelta(days=7)))
+        if sales_start >= start:
+            sales_start = created
+        for name, factor, share, _ in offered:
+            quota = max(1, int(budget * share / total_share))
+            price = 0 if free else round(base_price * factor / 5) * 5
+            sales_end = start
+            if name == "Early Bird":
+                sales_end = max(sales_start + timedelta(hours=1), start - timedelta(days=7))
+                sales_end = min(sales_end, start)
+            types.append(f"({type_id}, {event_id}, {q(name)}, {price:.2f}, {quota}, {dt(sales_start)}, {dt(sales_end)})")
+            type_id += 1
+    return events, types
+
+
+def chunks(rows, size=500):
+    for i in range(0, len(rows), size):
+        yield rows[i:i + size]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--events", type=int, default=5000, help="number of events to generate (default 5000)")
+    parser.add_argument("--output", default=str(ROOT / "sql" / "generated_events_data.sql"))
+    args = parser.parse_args()
+    events, types = generate(args.events, random.Random(SEED))
+    lines = ["-- M3 bulk events and ticket types, generated by scripts/generate_events_data.py (seed %d)." % SEED,
+             "-- Load only into a demo database, after sql/data.sql and sql/generated_venues_data.sql.",
+             "-- Event IDs %d-%d, ticket type IDs %d-%d. Do not load twice." % (
+                 FIRST_EVENT_ID, FIRST_EVENT_ID + len(events) - 1, FIRST_TYPE_ID, FIRST_TYPE_ID + len(types) - 1),
+             "USE data_menders;", "SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;", "START TRANSACTION;", ""]
+    for part in chunks(events):
+        lines.append("INSERT INTO events (event_id, organizer_id, venue_id, category_id, title, description,\n"
+                     "                    start_time, end_time, status, created_at, cancelled_at) VALUES")
+        lines.append(",\n".join(part) + ";\n")
+    for part in chunks(types):
+        lines.append("INSERT INTO ticket_types (ticket_type_id, event_id, name, price, quota, sales_start, sales_end) VALUES")
+        lines.append(",\n".join(part) + ";\n")
+    lines.append("COMMIT;")
+    Path(args.output).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote {len(events)} events and {len(types)} ticket types to {args.output}")
+
+
+if __name__ == "__main__":
+    main()

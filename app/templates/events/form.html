@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit event' if event else 'New event' }}{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">{{ 'Edit event' if event else 'New event' }}</h1>
+{% if not event %}<p class="text-body-secondary">The event is saved as a draft. Add ticket types, then publish it.</p>{% endif %}
+{% if locked_schedule %}
+  <div class="alert alert-info">Tickets have been sold, so only the title and description can change.</div>
+{% endif %}
+{% if errors.general %}<div class="alert alert-danger">{{ errors.general }}</div>{% endif %}
+
+<form method="post" class="row g-3" style="max-width: 760px">
+  <input type="hidden" name="csrf_token" value="{{ events_csrf_token() }}">
+  <div class="col-12">
+    <label class="form-label" for="title">Title <span class="text-danger">*</span></label>
+    <input id="title" name="title" maxlength="150" required class="form-control {{ 'is-invalid' if errors.title }}" value="{{ form.title }}">
+    {% if errors.title %}<div class="invalid-feedback">{{ errors.title }}</div>{% endif %}
+  </div>
+  <div class="col-12">
+    <label class="form-label" for="description">Description</label>
+    <textarea id="description" name="description" rows="4" maxlength="5000" class="form-control {{ 'is-invalid' if errors.description }}">{{ form.description }}</textarea>
+    {% if errors.description %}<div class="invalid-feedback">{{ errors.description }}</div>{% endif %}
+  </div>
+  <div class="col-md-6">
+    <label class="form-label" for="category_id">Category <span class="text-danger">*</span></label>
+    <select id="category_id" name="category_id" class="form-select {{ 'is-invalid' if errors.category_id }}" {{ 'disabled' if locked_schedule }}>
+      <option value="">Choose…</option>
+      {% for c in categories %}<option value="{{ c.category_id }}" {{ 'selected' if form.category_id == c.category_id|string }}>{{ c.name }}</option>{% endfor %}
+    </select>
+    {% if locked_schedule %}<input type="hidden" name="category_id" value="{{ form.category_id }}">{% endif %}
+    {% if errors.category_id %}<div class="invalid-feedback">{{ errors.category_id }}</div>{% endif %}
+  </div>
+  <div class="col-md-6">
+    <label class="form-label" for="venue_id">Venue <span class="text-danger">*</span></label>
+    <select id="venue_id" name="venue_id" class="form-select {{ 'is-invalid' if errors.venue_id }}" {{ 'disabled' if locked_schedule }}>
+      <option value="">Choose…</option>
+      {% for v in venues %}<option value="{{ v.venue_id }}" {{ 'selected' if form.venue_id == v.venue_id|string }}>{{ v.city }} – {{ v.name }}</option>{% endfor %}
+    </select>
+    {% if locked_schedule %}<input type="hidden" name="venue_id" value="{{ form.venue_id }}">{% endif %}
+    {% if errors.venue_id %}<div class="invalid-feedback">{{ errors.venue_id }}</div>{% endif %}
+  </div>
+  <div class="col-md-6">
+    <label class="form-label" for="start_time">Starts <span class="text-danger">*</span></label>
+    <input id="start_time" name="start_time" type="datetime-local" required class="form-control {{ 'is-invalid' if errors.start_time }}" value="{{ form.start_time }}" {{ 'readonly' if locked_schedule }}>
+    {% if errors.start_time %}<div class="invalid-feedback">{{ errors.start_time }}</div>{% endif %}
+  </div>
+  <div class="col-md-6">
+    <label class="form-label" for="end_time">Ends <span class="text-danger">*</span></label>
+    <input id="end_time" name="end_time" type="datetime-local" required class="form-control {{ 'is-invalid' if errors.end_time }}" value="{{ form.end_time }}" {{ 'readonly' if locked_schedule }}>
+    {% if errors.end_time %}<div class="invalid-feedback">{{ errors.end_time }}</div>{% endif %}
+  </div>
+  <div class="col-12 d-flex gap-2">
+    <button class="btn btn-primary" type="submit">{{ 'Save changes' if event else 'Create draft' }}</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('events.detail', event_id=event.event_id) if event else url_for('events.mine') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

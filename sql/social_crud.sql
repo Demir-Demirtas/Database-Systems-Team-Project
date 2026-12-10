@@ -85,7 +85,8 @@ LIMIT 20 OFFSET 0;
 -- ---------------------------------------------------------------------
 -- C  Save an event as a favorite (FR-18)
 -- ---------------------------------------------------------------------
--- Only an upcoming published event of an approved, active organizer can be saved.
+-- Only an upcoming published event of an approved, active organizer can be saved,
+-- and organizers cannot save their own events.
 -- Demo event: the first such event that user 11 has not saved yet. If no events
 -- are loaded, @event_id is NULL and the statements below affect 0 rows.
 SET @event_id = (SELECT e.event_id
@@ -108,6 +109,7 @@ JOIN users owner ON owner.user_id = op.user_id
 WHERE u.user_id = @uid AND u.is_active = TRUE
   AND e.status = 'published' AND e.start_time > NOW()
   AND op.status = 'approved' AND owner.is_active = TRUE
+  AND e.organizer_id <> u.user_id
   AND NOT EXISTS (SELECT 1 FROM favorites f
                   WHERE f.user_id = u.user_id AND f.event_id = e.event_id);
 SET @saved = ROW_COUNT();
@@ -123,6 +125,7 @@ JOIN users owner ON owner.user_id = op.user_id
 WHERE u.user_id = @uid AND u.is_active = TRUE
   AND e.status = 'published' AND e.start_time > NOW()
   AND op.status = 'approved' AND owner.is_active = TRUE
+  AND e.organizer_id <> u.user_id
   AND NOT EXISTS (SELECT 1 FROM favorites f
                   WHERE f.user_id = u.user_id AND f.event_id = e.event_id);
 SELECT ROW_COUNT() AS saved_draft;                                 -- 0

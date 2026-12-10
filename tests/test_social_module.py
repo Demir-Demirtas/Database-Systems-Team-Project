@@ -301,11 +301,32 @@ def test_q_s5_counts_not_multiplied(q, cur):
             ON u.user_id = f.user_id AND u.is_active WHERE f.event_id = %s""", (r["event_id"],))
 
 
-def test_q_s6_no_paid_sales(q, cur):
-    for r in q("Q-S6", org=3):
-        assert scalar(cur, """SELECT COUNT(*) FROM ticket_types tt JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
-                              JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
-                              WHERE tt.event_id = %s""", (r["event_id"],)) == 0
+def test_q_s6_saved_but_not_bought(q, cur):
+    """Q-S6 against an independent count: active savers of each upcoming event, split by paid ticket."""
+    converted_somewhere = False
+    for org in (3, 4, 9, 10):
+        cur.execute("""SELECT f.event_id, f.user_id FROM favorites f
+                       JOIN users u ON u.user_id = f.user_id AND u.is_active
+                       JOIN events e ON e.event_id = f.event_id
+                       WHERE e.organizer_id = %s AND e.status = 'published' AND e.start_time > NOW()""", (org,))
+        saved = cur.fetchall()
+        cur.execute("""SELECT DISTINCT tt.event_id, o.user_id FROM tickets t
+                       JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                       JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'""")
+        bought = set(cur.fetchall())
+        expected = {}
+        for event_id, user_id in saved:
+            total, with_ticket = expected.get(event_id, (0, 0))
+            expected[event_id] = (total + 1, with_ticket + ((event_id, user_id) in bought))
+        expected = {e: v for e, v in expected.items() if v[0] > v[1]}           # HAVING: someone has not bought
+        rows = q("Q-S6", org=org)
+        assert {r["event_id"]: (r["savers"], int(r["savers_with_ticket"])) for r in rows} == expected
+        assert [r["savers_without_ticket"] for r in rows] == sorted((r["savers_without_ticket"] for r in rows),
+                                                                    reverse=True)
+        for r in rows:
+            assert r["conversion_pct"] == round(Decimal(100) * int(r["savers_with_ticket"]) / r["savers"], 1)
+            converted_somewhere |= int(r["savers_with_ticket"]) > 0
+    assert converted_somewhere, "the sample data should include savers who also bought a ticket"
 
 
 # ---------------------------------------------------------------- 4. Flask routes
@@ -367,6 +388,11 @@ def test_save_rules_and_ownership(app, db):
         assert scalar(c, "SELECT COUNT(*) FROM favorites WHERE user_id = 13 AND event_id = %s AND created_at > NOW() - INTERVAL 1 MINUTE",
                       (event_id,)) == 0
     assert client.post("/social/favorites/99999", data={"csrf_token": token}).status_code == 404
+    # organizers cannot save their own events
+    organizer = login(app, "mehmet.kaya@example.com")                      # organizer 3, event 17 is theirs
+    r = organizer.post("/social/favorites/17", data={"csrf_token": csrf(organizer)}, follow_redirects=True)
+    assert "other active organizers" in r.get_data(as_text=True)
+    assert scalar(c, "SELECT COUNT(*) FROM favorites WHERE user_id = 3") == 0
     # removing someone else's favorite is impossible: the DELETE is keyed by the session user
     others = scalar(c, "SELECT COUNT(*) FROM favorites WHERE user_id = 2 AND event_id = 11")
     client.post("/social/favorites/11/remove", data={"csrf_token": token})
@@ -398,6 +424,7 @@ def test_dashboard_access_and_numbers(app, db):
     client = login(app, "mehmet.kaya@example.com")           # organizer 3
     html = client.get("/social/dashboard").get_data(as_text=True)
     assert "Jazz Evening with the Blue Notes" in html and "Acoustic Sunset Session" not in html   # own events only
+    assert "Saved but not bought yet" in html and "Classical Piano Recital" in html                # Q-S6 box
     c = autocommit_cursor()
     revenue = scalar(c, """SELECT COALESCE(SUM(tt.price), 0) FROM tickets t JOIN orders o ON o.order_id = t.order_id
                            AND o.status = 'paid' JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id

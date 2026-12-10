@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Edit ticket type{% endblock %}
+{% block content %}
+<h1 class="h3 mb-1">Edit ticket type</h1>
+<p class="text-body-secondary mb-3">
+  <a href="{{ url_for('events.detail', event_id=event.event_id) }}">{{ event.title }}</a>
+  · {{ event.start_time.strftime('%d %b %Y, %H:%M') }}
+</p>
+{% include "events/_ticket_type_fields.html" %}
+<a class="btn btn-link px-0 mt-2" href="{{ url_for('events.ticket_types', event_id=event.event_id) }}">Back to ticket types</a>
+{% endblock %}
