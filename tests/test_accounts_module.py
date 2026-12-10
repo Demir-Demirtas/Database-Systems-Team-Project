@@ -734,6 +734,26 @@ def test_flask_accounts():
                 "(SELECT COUNT(*) FROM organizer_applications a WHERE a.organization_name = 'Temp Org') AS apps")
     check("user with no orders or events is deleted, applications cascade", cur.fetchone() == {"users": 0, "apps": 0})
 
+    # a paid order for an upcoming event blocks closing the account until it is cancelled
+    cur.execute("INSERT INTO ticket_types (ticket_type_id, event_id, name, price, quota, sales_start, sales_end) "
+                "VALUES (90, 1, 'Future', 100, 10, '2026-08-02 10:00:00', '2029-12-31 10:00:00')")
+    cur.execute("INSERT INTO orders (order_id, user_id, payment_method, status, created_at) "
+                "VALUES (90, 13, 'credit_card', 'paid', '2026-09-26 10:00:00')")
+    cur.execute("INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (90, 90, 'QRSTUVWXYZ23')")
+    f = app.test_client()
+    cur.execute("SELECT email FROM users WHERE user_id = 13")
+    login(f, cur.fetchone()["email"])
+    r = f.post("/auth/account/delete", data={"password": PW}, follow_redirects=True)
+    cur.execute("SELECT deleted_at FROM users WHERE user_id = 13")
+    check("paid order for an upcoming event blocks deleting the account",
+          b"paid orders for upcoming events" in r.data and cur.fetchone()["deleted_at"] is None)
+    r = f.post("/auth/account/deactivate", data={"password": PW}, follow_redirects=True)
+    check("... and deactivating it", b"paid orders for upcoming events" in r.data)
+    cur.execute("UPDATE orders SET status = 'cancelled', cancelled_at = '2026-09-27 10:00:00' WHERE order_id = 90")
+    f.post("/auth/account/delete", data={"password": PW})
+    cur.execute("SELECT deleted_at IS NOT NULL AS deleted FROM users WHERE user_id = 13")
+    check("after cancelling the order the account can be deleted (anonymized)", cur.fetchone()["deleted"] == 1)
+
     d = app.test_client()
     cur.execute("SELECT email FROM users WHERE user_id = 12")
     login(d, cur.fetchone()["email"])
