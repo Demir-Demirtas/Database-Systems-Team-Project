@@ -27,6 +27,7 @@ from ..db import get_db, query, transaction
 bp = Blueprint("events", __name__)
 PAGE_SIZE = 20
 DATE_INPUT = "%Y-%m-%dT%H:%M"          # <input type="datetime-local">
+MAX_PRICE = Decimal("99999999.99")    # largest value of ticket_types.price, DECIMAL(10,2)
 
 # Characters that are operators in MySQL FULLTEXT boolean mode. Left in user input they
 # change the search, and some of them ("@", "(", "+", "*", "--") make MySQL raise error 1064.
@@ -195,9 +196,11 @@ def index():
     if args.get("max_price", "").strip():
         try:
             max_price = Decimal(args["max_price"].strip())
-            if max_price < 0:
-                max_price = None
         except InvalidOperation:
+            max_price = None
+        # Only finite values in the range of ticket_types.price (DECIMAL(10,2)); "inf", "nan" or
+        # "1e999" would otherwise reach MySQL and fail. Anything else means "no price filter".
+        if max_price is not None and not (max_price.is_finite() and 0 <= max_price <= MAX_PRICE):
             max_price = None
     after_start = _parse_dt(args.get("after_start", ""))
     after_id = _to_int(args.get("after_id"))
@@ -538,7 +541,11 @@ def publish(event_id):
 @bp.route("/<int:event_id>/cancel", methods=["POST"])
 @role_required("organizer")
 def cancel(event_id):
-    """FR-10: cancel an own, published, upcoming event and its paid orders in one transaction."""
+    """FR-10: cancel an own, published, upcoming event and its paid orders in one transaction.
+
+    Refused once any ticket has been checked in (check-in opens 3 hours before the start): a used
+    ticket must keep a paid order, the same rule the ticketing module applies to single orders.
+    """
     try:
         with _tx() as cur:
             _check_organizer(cur)
@@ -547,6 +554,13 @@ def cancel(event_id):
                 raise EventRuleError("Only published events can be cancelled.")
             if event["start_time"] <= _db_now(cur):
                 raise EventRuleError("An event that has already started cannot be cancelled.")
+            # Locking read: a check-in running at the same moment either commits first and is seen
+            # here, or waits for this transaction and then finds the order cancelled.
+            if _fetch_one(cur, """SELECT 1 AS x FROM tickets t
+                                  JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                                  WHERE tt.event_id = %s AND t.checked_in_at IS NOT NULL
+                                  LIMIT 1 FOR SHARE""", (event_id,)) is not None:
+                raise EventRuleError("Guests have already been checked in, so this event can no longer be cancelled.")
             cur.execute("""UPDATE events SET status = 'cancelled', cancelled_at = NOW()
                            WHERE event_id = %s AND status = 'published' AND start_time > NOW()""", (event_id,))
             cur.execute("""UPDATE orders o
@@ -600,7 +614,7 @@ def _read_type_form():
     price = None
     try:
         price = Decimal(form["price"])
-        if price < 0 or price > Decimal("99999999.99") or price != price.quantize(Decimal("0.01")):
+        if not price.is_finite() or price < 0 or price > MAX_PRICE or price != price.quantize(Decimal("0.01")):
             raise InvalidOperation
     except InvalidOperation:
         errors["price"] = "Enter a price of 0 or more with at most two decimals."
