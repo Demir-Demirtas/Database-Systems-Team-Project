@@ -20,6 +20,7 @@ Rules (the same as in sql/orders_crud.sql):
   - One person holds at most 10 tickets (in paid orders) for an event, so the quota cannot be
     bought up with many small orders.
   - A buy form can be sent only once: a double click or a resent form does not book twice.
+  - The buyer pays the price shown on the page: if it changed meanwhile, nothing is booked.
   - An order is cancelled, never deleted; then its seats are free again.
   - Check-in is open from 3 hours before the start until the end of the event.
 
@@ -30,6 +31,7 @@ buyer (users row, purchase only) -> event -> ticket types (by id) -> order -> ti
 import re
 import secrets
 from contextlib import contextmanager
+from decimal import Decimal
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from mysql.connector import Error, IntegrityError, errorcode
@@ -500,7 +502,17 @@ def _read_form_marker(form):
     return int(value)
 
 
-def _place_order(uid, event_id, items, method, after_order):
+def _read_seen_prices(form):
+    """{ticket_type_id: price} the buyer saw on the page (hidden price_<id> fields); bad values are left out."""
+    seen = {}
+    for key, value in form.items():
+        if key.startswith("price_") and re.fullmatch(r"[0-9]{1,9}", key[6:]) \
+                and re.fullmatch(r"[0-9]{1,8}(\.[0-9]{1,2})?", value.strip()):
+            seen[int(key[6:])] = Decimal(value.strip())
+    return seen
+
+
+def _place_order(uid, event_id, items, method, after_order, seen_prices):
     """FR-13 in one transaction; any failed rule rolls everything back (NFR-07)."""
     with _fresh_transaction() as cur:
         buyer = _one(cur, BUYER, (uid,))
@@ -542,6 +554,15 @@ def _place_order(uid, event_id, items, method, after_order):
             raise PurchaseError(
                 f"One person can have at most {MAX_TICKETS_PER_EVENT} tickets for an event. You already "
                 f"have {mine['held']}, so you can buy {max(MAX_TICKETS_PER_EVENT - mine['held'], 0)} more.")
+        # The organizer may change the price of a type that has no sales yet while the page is open:
+        # the buyer pays only the price they saw (the locked row above is the current price).
+        for type_id in ids:
+            t, seen = types[type_id], seen_prices.get(type_id)
+            if seen is None:
+                raise PurchaseError("This page is out of date. Please choose your tickets again.")
+            if seen != t["price"]:
+                raise PurchaseError(f"{t['name']}: the price changed from {format_money(seen)} to "
+                                    f"{format_money(t['price'])}. Check the new total and buy again.")
 
         total = sum(types[type_id]["price"] * n for type_id, n in items.items())
         if total == 0:
@@ -565,7 +586,8 @@ def buy(event_id):
         try:
             items = _read_quantities(request.form)
             after_order = _read_form_marker(request.form)
-            order_id = _place_order(uid, event_id, items, request.form.get("payment_method", ""), after_order)
+            order_id = _place_order(uid, event_id, items, request.form.get("payment_method", ""), after_order,
+                                    _read_seen_prices(request.form))
         except AlreadyOrdered as exc:
             flash("This order was already placed, so it was not booked again. "
                   "To buy more tickets, open the ticket page of the event again.", "info")

@@ -77,6 +77,7 @@ the SQL of the routes, inside transactions (section 4):
 - One event per order, 1 – 10 tickets per order, and `'free'` only when the total is 0.
 - One person holds at most 10 tickets (in paid orders) for an event, so a quota cannot be bought up with many small orders.
 - A buy form books only once: a double click or a form sent again does not create a second order.
+- The buyer pays the price shown on the page: if the organizer changed it while the page was open, nothing is booked.
 - Cancel only before the event starts and only if no ticket of the order was used.
 - Check-in only by the event's own organizer, only for paid orders, and only from 3 hours before the start until the end of the event.
 
@@ -239,6 +240,8 @@ def _place_order(uid, event_id, items, method, after_order):
             ...
         if mine["held"] + sum(items.values()) > MAX_TICKETS_PER_EVENT:
             raise PurchaseError("One person can have at most 10 tickets for an event. ...")
+        if <a price differs from the one the buyer saw on the page>:
+            raise PurchaseError("Standard: the price changed from ₺100.00 to ₺120.00. ...")
         cur.execute(INSERT_ORDER, (uid, method))             # 6. the order ...
         for type_id in ids:
             for _ in range(items[type_id]):
@@ -281,6 +284,11 @@ These details matter for correctness:
     used before; the user is sent to that order ("This order was already placed") and nothing is booked
     again. The button is also disabled after the first click, but the server does not rely on that.
   - *At most 10 tickets per person and event* (paid orders), checked after the seats.
+- **The price the buyer saw.** The events module lets an organizer change the price of a ticket type
+  that has no sales yet. The buy page therefore also sends the price of each type it showed (hidden
+  `price_<id>` fields), and the transaction compares it with the locked row. If it differs, nothing
+  is booked and the page opens again with the new price and the message "the price changed from …
+  to …". Prices of types that already have sales cannot change, so existing orders keep their total.
 
   A first version counted these tickets with a locking read (`FOR SHARE`) instead. On the `orders`
   index by user, that also locks the gaps next to other users' rows, and inserting the order of the
@@ -369,6 +377,7 @@ its own rows at the end, so the data is unchanged.
 | Check-in window | Not defined | From 3 hours before the start until the end of the event | A ticket for next month's event should not be scannable today. |
 | Order size | Not limited | 1 – 10 tickets per order, at most 10 per person and event over all paid orders; `'free'` only when the total is 0 (set automatically) | Prevents one person from buying up a quota, in one request or in many small ones; keeps the payment method meaningful. |
 | Double submit | Not covered | The buy form carries the buyer's newest order id; a form that was already used does not book again | A double click or a resent form would otherwise create two orders and take twice the seats. |
+| Price change during a purchase | Not covered | The buy form carries the prices the buyer saw; a different current price stops the purchase | The buyer would otherwise pay a new price without noticing it. |
 | Q-16 (Q-T1) | Remaining seats per ticket type | Cancellation rate and refunded amount per event | The old query repeated Q-11 (events module). |
 | Q-18 (Q-T3) | Attendee list + check-in rate per type | Attendee list only, filtered by the event's organizer | The check-in rate is Q-23 (organizer dashboard, social module). The organizer filter stops one organizer from reading another's attendee list. |
 | Attendee list | Full codes | Codes masked (`••••••••` + last 4 characters) | A code is enough to enter; anyone who sees the screen could otherwise use it. |
@@ -388,7 +397,7 @@ check-in open, draft, cancelled, another organizer's), so the results do not dep
 - **SQL files (2 tests):** `orders_crud.sql` runs, every demo result is as expected, and `CHECKSUM TABLE orders, tickets` is the same before and after; `orders_queries.sql` returns the values in section 4.
 - **Routes (30 tests):**
   - Guests are redirected to login; another user's order gives 404; POST without a CSRF token gives 403.
-  - An order with two ticket types gets unique, valid codes and lowers the seats left by the right amount; a free order is stored as `'free'`.
+  - An order with two ticket types gets unique, valid codes and lowers the seats left by the right amount; before that, the same order is refused when the price changed after the page was opened, and when the price fields are missing; a free order is stored as `'free'`.
   - 16 bad purchases are refused with no order created: other event's type, draft, unknown type, 11 tickets, 0, −1, "abc", 1.5, a non-ASCII digit, more than the seats left, sales not started, `'free'` for a paid ticket, missing or unknown payment method.
   - The organizer cannot buy for their own event; another organizer and an admin can. Past, cancelled and suspended-organizer events cannot be bought.
   - The same form sent twice books once and shows the first order; the page opened again can buy more; a form without the hidden field is refused.
@@ -447,7 +456,7 @@ Done in Milestone 3:
 - `orders_crud.sql` and `orders_queries.sql`, rewritten for the new rules (one event per order, own-event check, check-in window, Q-16 and Q-18 changes)
 - the tickets blueprint: buying, my orders, order detail, cancel, check-in, attendee list, cancellation rates
 - concurrency fixes found by testing (locking reads for sold seats, fixed lock order, retry message)
-- the per-person limit and the once-only buy form, with the buyer-row lock
+- the per-person limit and the once-only buy form, with the buyer-row lock, and the check of the price the buyer saw
 - the M2 data volume (`generate_bulk_orders_data.py`: 35,000 orders, 99,627 tickets) and its tests and query timings
 - `tests/test_tickets_module.py` (79 tests)
 - the page design of the ticket pages (ticket stubs, large check-in form, live total)
