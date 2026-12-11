@@ -166,11 +166,14 @@ WHERE tt.ticket_type_id = @tt_id2 AND e.organizer_id = @organizer
   AND NOT EXISTS (SELECT 1 FROM tickets t WHERE t.ticket_type_id = tt.ticket_type_id);
 
 -- U  Cancel the event (FR-10): the event and its paid orders in one transaction
--- Only an own, published, upcoming event can be cancelled. The orders are cancelled only if
--- that event was cancelled by this organizer; cancelled_at is never earlier than created_at.
+-- Only an own, published, upcoming event without any checked-in ticket can be cancelled (check-in
+-- opens 3 hours before the start). The orders are cancelled only if that event was cancelled by
+-- this organizer; cancelled_at is never earlier than created_at.
 START TRANSACTION;
-UPDATE events SET status = 'cancelled', cancelled_at = NOW()
-WHERE event_id = @eid AND organizer_id = @organizer AND status = 'published' AND start_time > NOW();
+UPDATE events e SET e.status = 'cancelled', e.cancelled_at = NOW()
+WHERE e.event_id = @eid AND e.organizer_id = @organizer AND e.status = 'published' AND e.start_time > NOW()
+  AND NOT EXISTS (SELECT 1 FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                  WHERE tt.event_id = e.event_id AND t.checked_in_at IS NOT NULL);
 UPDATE orders o
 SET o.status = 'cancelled', o.cancelled_at = GREATEST(NOW(), o.created_at)
 WHERE o.status = 'paid'
