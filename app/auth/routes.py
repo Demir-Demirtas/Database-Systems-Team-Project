@@ -12,6 +12,43 @@ from .decorators import login_required, role_required
 bp = Blueprint("auth", __name__)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Column sizes of sql/schema.sql; longer input is refused with a message instead of a MySQL error.
+NAME_MAX, EMAIL_MAX, PHONE_MAX = 100, 255, 20
+# POST routes that do not act on a logged-in account (the other modules' tests log in without a token).
+CSRF_EXEMPT = {"auth.login", "auth.register"}
+
+
+@bp.before_request
+def protect_account_forms():
+    """CSRF protection for the forms of this blueprint (same approach as the other modules)."""
+    if request.method == "POST" and request.endpoint not in CSRF_EXEMPT:
+        token = session.get("auth_csrf", "")
+        submitted = request.form.get("csrf_token", "")
+        if not token or not secrets.compare_digest(token.encode(), submitted.encode()):
+            abort(403)
+
+
+@bp.app_context_processor
+def auth_template_helpers():
+    def auth_csrf_token():
+        if "auth_csrf" not in session:
+            session["auth_csrf"] = secrets.token_urlsafe(32)
+        return session["auth_csrf"]
+    return {"auth_csrf_token": auth_csrf_token}
+
+
+def safe_next(url):
+    r"""Return url only if it is a path on this site, otherwise None (no open redirect).
+
+    Browsers ignore tabs and new lines inside a URL and treat a backslash like a slash, so a
+    value such as "/<TAB>/evil.example" or "/\evil.example" would lead to another site; such
+    values are refused.
+    """
+    if not url or not url.startswith("/") or url.startswith("//"):
+        return None
+    if "\\" in url or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        return None
+    return url
 
 
 @bp.before_app_request
@@ -51,7 +88,11 @@ def register():
 
         if not form["full_name"]:
             errors["full_name"] = "Full name is required."
-        if not EMAIL_RE.match(form["email"]):
+        elif len(form["full_name"]) > NAME_MAX:
+            errors["full_name"] = f"Full name can be at most {NAME_MAX} characters."
+        if len(form["email"]) > EMAIL_MAX:
+            errors["email"] = f"The e-mail address can be at most {EMAIL_MAX} characters."
+        elif not EMAIL_RE.match(form["email"]):
             errors["email"] = "Enter a valid e-mail address."
         if len(password) < 8:
             errors["password"] = "Password must be at least 8 characters."
@@ -99,8 +140,8 @@ def login():
             session["full_name"] = user["full_name"]
             session["role"] = user["role"]
             flash(f"Welcome, {user['full_name']}!", "success")
-            next_url = request.args.get("next")
-            if next_url and next_url.startswith("/") and not next_url.startswith("//"):
+            next_url = safe_next(request.args.get("next"))
+            if next_url:
                 return redirect(next_url)
             return redirect(url_for("main.index"))
 
@@ -305,7 +346,8 @@ def organizer_apply():
             errors["website"] = "The website address can be at most 255 characters."
         elif form["website"] and not re.match(r"^https?://\S+$", form["website"]):
             errors["website"] = "Website must start with http:// or https://."
-        if form["contact_phone"] and not re.match(r"^\+?[0-9 ()-]{7,20}$", form["contact_phone"]):
+        if form["contact_phone"] and (len(form["contact_phone"]) > PHONE_MAX
+                                      or not re.match(r"^\+?[0-9 ()-]{7,20}$", form["contact_phone"])):
             errors["contact_phone"] = "Enter a valid phone number."
         if not errors:
             try:
