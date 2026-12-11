@@ -35,6 +35,7 @@
             <td>
               {% if can_buy %}
                 {% set chosen = form.get('qty_' ~ t.ticket_type_id, '0') %}
+                <input type="hidden" name="price_{{ t.ticket_type_id }}" value="{{ t.price }}">
                 <select class="form-select form-select-sm tk-qty" name="qty_{{ t.ticket_type_id }}" data-price="{{ t.price }}" aria-label="Number of {{ t.name }} tickets">
                   {% for n in range(0, [left, max_tickets]|min + 1) %}
                     <option value="{{ n }}" {{ 'selected' if chosen == n|string }}>{{ n }}</option>

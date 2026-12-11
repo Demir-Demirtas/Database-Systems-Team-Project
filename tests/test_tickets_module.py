@@ -236,18 +236,27 @@ def csrf(client, path):
     return re.search(r'name="csrf_token" value="([^"]+)"', html).group(1)
 
 
+def page_fields(client, event_id):
+    """The hidden fields of the buy page: after_order ("0" when the page is not shown) and the
+    price_<id> fields (the prices the buyer sees)."""
+    html = client.get(f"/tickets/buy/{event_id}").get_data(as_text=True)
+    found = re.search(r'name="after_order" value="(\d+)"', html)
+    prices = dict(re.findall(r'name="(price_\d+)" value="([^"]*)"', html))
+    return (found.group(1) if found else "0"), prices
+
+
 def form_marker(client, event_id):
-    """The hidden after_order field of the buy page ("0" when the page is not shown)."""
-    found = re.search(r'name="after_order" value="(\d+)"', client.get(f"/tickets/buy/{event_id}").get_data(as_text=True))
-    return found.group(1) if found else "0"
+    return page_fields(client, event_id)[0]
 
 
-def buy_types(client, event_id, token, items, payment="credit_card", marker=None):
+def buy_types(client, event_id, token, items, payment="credit_card", marker=None, prices=None):
     """items: {ticket_type_id: quantity as text}. Like a browser, it opens the buy page first
-    (for its after_order field) unless a marker is given, e.g. to send the same form twice."""
-    data = {f"qty_{k}": v for k, v in items.items()}
-    data.update(csrf_token=token, payment_method=payment,
-                after_order=form_marker(client, event_id) if marker is None else marker)
+    (for its hidden fields). A given marker is sent instead of the page's, e.g. to send the same
+    form twice; given prices ({ticket_type_id: text}) replace the ones on the page."""
+    page_marker, data = page_fields(client, event_id)
+    data.update({f"price_{k}": v for k, v in (prices or {}).items()})
+    data.update({f"qty_{k}": v for k, v in items.items()})
+    data.update(csrf_token=token, payment_method=payment, after_order=page_marker if marker is None else marker)
     return client.post(f"/tickets/buy/{event_id}", data=data, follow_redirects=True)
 
 
@@ -548,6 +557,22 @@ def test_buy_two_ticket_types_in_one_order(app, fx):
     c = login(app, 2)
     token = csrf(c, f"/tickets/buy/{fx['SALE']}")
     std, stu = remaining(fx["STD"]), remaining(fx["STU"])
+
+    # The organizer changes the price while the buyer has the page open: nothing is booked.
+    seen = {k[6:]: v for k, v in page_fields(c, fx["SALE"])[1].items()}
+    n = order_count()
+    q("UPDATE ticket_types SET price = 120 WHERE ticket_type_id = %s", (fx["STD"],))
+    try:
+        r = buy_types(c, fx["SALE"], token, {fx["STD"]: "2", fx["STU"]: "1"}, prices=seen)
+        assert "the price changed from ₺100.00 to ₺120.00" in text_of(r) and order_count() == n
+        assert 'name="price_%d" value="120.00"' % fx["STD"] in r.get_data(as_text=True), "the page shows the new price"
+    finally:
+        q("UPDATE ticket_types SET price = 100 WHERE ticket_type_id = %s", (fx["STD"],))
+    assert "out of date" in text_of(c.post(f"/tickets/buy/{fx['SALE']}", follow_redirects=True, data={
+        "csrf_token": token, "after_order": form_marker(c, fx["SALE"]), f"qty_{fx['STD']}": "1",
+        "payment_method": "credit_card"})), "a form without the price fields is refused"
+    assert order_count() == n
+
     r = buy_types(c, fx["SALE"], token, {fx["STD"]: "2", fx["STU"]: "1"})
     assert "Your tickets are booked" in text_of(r)
     order_id = last_order(2)
