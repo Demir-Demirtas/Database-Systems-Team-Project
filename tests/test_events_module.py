@@ -252,6 +252,15 @@ class EventsModule(unittest.TestCase):
         with_filter = client.get("/events/", query_string={"max_price": "99999999.99"}).get_data(as_text=True)
         self.assertIn("Winter Rock Night", with_filter)
 
+    def test_past_from_date_shows_only_upcoming(self):
+        """A "from" date in the past must not list events that have already started."""
+        past = self.sql("""SELECT title FROM events WHERE status = 'published' AND start_time < NOW()
+                           ORDER BY start_time DESC LIMIT 1""", one=True)["title"]
+        client = self.app.test_client()
+        page = client.get("/events/", query_string={"from": "2020-01-01T00:00"}).get_data(as_text=True)
+        self.assertNotIn(past, page)
+        self.assertIn("Winter Rock Night", page)
+
     def test_cancel_refused_after_check_in(self):
         """Check-in opens 3 hours before the start; after a guest is in, the event cannot be cancelled."""
         ticket = self.sql("""SELECT t.ticket_id, t.order_id FROM tickets t
