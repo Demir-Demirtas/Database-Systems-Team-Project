@@ -21,9 +21,11 @@
       <td class="text-nowrap">
         <form method="post" class="d-inline"
               action="{{ url_for('auth.review_application', user_id=a.user_id, application_no=a.application_no, decision='approve') }}">
+          <input type="hidden" name="csrf_token" value="{{ auth_csrf_token() }}">
           <button class="btn btn-sm btn-success">Approve</button></form>
         <form method="post" class="d-inline"
               action="{{ url_for('auth.review_application', user_id=a.user_id, application_no=a.application_no, decision='reject') }}">
+          <input type="hidden" name="csrf_token" value="{{ auth_csrf_token() }}">
           <button class="btn btn-sm btn-outline-danger">Reject</button></form>
       </td>
     </tr>
@@ -45,8 +47,9 @@
         <td>{% if o.upcoming_events == 0 %}
           <form method="post" action="{{ url_for('auth.revoke_organizer', user_id=o.user_id) }}"
                 onsubmit="return confirm('Take the organizer role back from {{ o.full_name }}?')">
+            <input type="hidden" name="csrf_token" value="{{ auth_csrf_token() }}">
             <button class="btn btn-sm btn-outline-secondary">Revoke role</button></form>
-          {% else %}<span class="small text-body-secondary">has upcoming events</span>{% endif %}</td></tr>
+          {% else %}<span class="small text-body-secondary">has upcoming or ongoing events</span>{% endif %}</td></tr>
   {% else %}
     <tr><td colspan="5" class="text-body-secondary">No approved organizers.</td></tr>
   {% endfor %}

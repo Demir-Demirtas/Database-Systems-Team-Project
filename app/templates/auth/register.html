@@ -8,13 +8,13 @@
       <div class="mb-3">
         <label class="form-label" for="full_name">Full name</label>
         <input class="form-control {% if errors.full_name %}is-invalid{% endif %}" id="full_name" name="full_name"
-               value="{{ form.full_name }}" required>
+               value="{{ form.full_name }}" maxlength="100" required>
         {% if errors.full_name %}<div class="invalid-feedback">{{ errors.full_name }}</div>{% endif %}
       </div>
       <div class="mb-3">
         <label class="form-label" for="email">E-mail</label>
         <input class="form-control {% if errors.email %}is-invalid{% endif %}" id="email" name="email" type="email"
-               value="{{ form.email }}" required>
+               value="{{ form.email }}" maxlength="255" required>
         {% if errors.email %}<div class="invalid-feedback">{{ errors.email }}</div>{% endif %}
       </div>
       <div class="mb-3">

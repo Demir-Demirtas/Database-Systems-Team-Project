@@ -243,6 +243,38 @@ class EventsModule(unittest.TestCase):
         client.post("/events/11/delete", data={"csrf_token": client.csrf})
         self.assertIsNotNone(self.sql("SELECT 1 AS x FROM events WHERE event_id=11", one=True))
 
+    def test_max_price_out_of_range_is_ignored(self):
+        """Values like 1e999 or inf used to reach MySQL and give HTTP 500."""
+        client = self.app.test_client()
+        for value in ("1e999", "inf", "Infinity", "-inf", "nan", "1e20", "-5", "100000000", "12abc"):
+            with self.subTest(max_price=value):
+                self.assertEqual(client.get("/events/", query_string={"max_price": value}).status_code, 200)
+        with_filter = client.get("/events/", query_string={"max_price": "99999999.99"}).get_data(as_text=True)
+        self.assertIn("Winter Rock Night", with_filter)
+
+    def test_past_from_date_shows_only_upcoming(self):
+        """A "from" date in the past must not list events that have already started."""
+        past = self.sql("""SELECT title FROM events WHERE status = 'published' AND start_time < NOW()
+                           ORDER BY start_time DESC LIMIT 1""", one=True)["title"]
+        client = self.app.test_client()
+        page = client.get("/events/", query_string={"from": "2020-01-01T00:00"}).get_data(as_text=True)
+        self.assertNotIn(past, page)
+        self.assertIn("Winter Rock Night", page)
+
+    def test_cancel_refused_after_check_in(self):
+        """Check-in opens 3 hours before the start; after a guest is in, the event cannot be cancelled."""
+        ticket = self.sql("""SELECT t.ticket_id, t.order_id FROM tickets t
+                             JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+                             JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                             WHERE tt.event_id = 11 AND t.checked_in_at IS NULL LIMIT 1""", one=True)
+        self.run_sql("UPDATE tickets SET checked_in_at = NOW() WHERE ticket_id = %s", (ticket["ticket_id"],))
+        self.addCleanup(self.run_sql, "UPDATE tickets SET checked_in_at = NULL WHERE ticket_id = %s", (ticket["ticket_id"],))
+        client = self.login(ORGANIZER_9)
+        page = client.post("/events/11/cancel", data={"csrf_token": client.csrf}, follow_redirects=True)
+        self.assertIn("checked in", page.get_data(as_text=True))
+        self.assertEqual(self.sql("SELECT status FROM events WHERE event_id = 11", one=True)["status"], "published")
+        self.assertEqual(self.sql("SELECT status FROM orders WHERE order_id = %s", (ticket["order_id"],), one=True)["status"], "paid")
+
     def test_past_event_cannot_be_cancelled(self):
         client = self.login(OTHER_ORGANIZER)                                # owns past event 10
         client.post("/events/10/cancel", data={"csrf_token": client.csrf})

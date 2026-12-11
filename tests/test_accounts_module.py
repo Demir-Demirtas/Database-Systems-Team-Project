@@ -91,6 +91,27 @@ INSERT INTO follows (user_id, organizer_id) VALUES (2, 4), (5, 4), (6, 4), (2, 3
 results = []
 
 
+def token_client_class():
+    """A Flask test client that sends the accounts CSRF token with every POST, as the forms do.
+
+    post(..., no_token=True) sends the request without it, to test the protection itself.
+    """
+    from flask.testing import FlaskClient
+
+    class TokenClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            if kwargs.get("method") == "POST" and not kwargs.pop("no_token", False):
+                with self.session_transaction() as s:
+                    token = s.setdefault("auth_csrf", "test-token")
+                data = dict(kwargs.get("data") or {})
+                data.setdefault("csrf_token", token)
+                kwargs["data"] = data
+            else:
+                kwargs.pop("no_token", None)
+            return super().open(*args, **kwargs)
+    return TokenClient
+
+
 def check(name, condition, detail=""):
     results.append((name, bool(condition)))
     print(("PASS  " if condition else "FAIL  ") + name + ("" if condition else f"   -> {detail}"))
@@ -200,7 +221,7 @@ SQL = {
     "REVOKE_PROFILE": (
         "UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
         "WHERE user_id = %s AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM events e "
-        "WHERE e.organizer_id = %s AND e.status = 'published' AND e.start_time > NOW())"),
+        "WHERE e.organizer_id = %s AND e.status = 'published' AND e.end_time > NOW())"),
     "REVOKE_ROLE": "UPDATE users SET role = 'attendee' WHERE user_id = %s AND role = 'organizer'",
 }
 
@@ -536,6 +557,7 @@ def test_flask():
         SECRET_KEY = "test"
 
     app = create_app(TestConfig)
+    app.test_client_class = token_client_class()
     c = app.test_client()
 
     check("GET /auth/register", c.get("/auth/register").status_code == 200)
@@ -555,6 +577,14 @@ def test_flask():
     r = c.post("/auth/register", data={"full_name": "", "email": "bad", "password": "short", "confirm": "x"})
     check("invalid form shows field errors", b"Full name is required" in r.data and b"valid e-mail" in r.data
           and b"at least 8" in r.data)
+    r = c.post("/auth/register", data={"full_name": "x" * 101, "email": "long.name@example.com",
+                                       "password": "Secret123!", "confirm": "Secret123!"})
+    check("101-character name is refused with a message (no HTTP 500)",
+          r.status_code == 200 and b"at most 100 characters" in r.data)
+    r = c.post("/auth/register", data={"full_name": "Long Mail", "email": "a" * 250 + "@example.com",
+                                       "password": "Secret123!", "confirm": "Secret123!"})
+    check("e-mail longer than 255 characters is refused with a message (no HTTP 500)",
+          r.status_code == 200 and b"at most 255 characters" in r.data)
 
     def login(email, pw, next_url=None):
         url = "/auth/login" + (f"?next={next_url}" if next_url else "")
@@ -583,6 +613,14 @@ def test_flask():
         check("logout clears the session", "user_id" not in s)
     r = login("admin@example.com", "DemoPass123!", next_url="//evil.example.com")
     check("open redirect via ?next=//… is blocked", r.status_code == 302 and "evil" not in r.headers["Location"])
+    for trick in ("/%09/evil.example", "/%0A/evil.example", "/%5Cevil.example", "/%5C%5Cevil.example"):
+        c.get("/auth/logout")
+        r = login("admin@example.com", "DemoPass123!", next_url=trick)
+        check(f"open redirect via ?next={trick} is blocked",
+              r.status_code == 302 and "evil" not in r.headers["Location"], r.headers.get("Location"))
+    c.get("/auth/logout")
+    r = login("admin@example.com", "DemoPass123!", next_url="/auth/account")
+    check("a normal ?next=/auth/account still works", r.headers.get("Location", "").endswith("/auth/account"))
     check("admin can open /admin/", c.get("/admin/").status_code == 200)
     c.get("/auth/logout")
 
@@ -617,6 +655,7 @@ def test_flask_accounts():
         SECRET_KEY = "test"
 
     app = create_app(TestConfig)
+    app.test_client_class = token_client_class()
     user, admin = app.test_client(), app.test_client()
     conn = connect(TEST_DB)
     cur = conn.cursor(dictionary=True)
@@ -632,6 +671,16 @@ def test_flask_accounts():
     check("account page shows the user's data", r.status_code == 200 and b"ayse.yilmaz@example.com" in r.data)
     check("attendee sees 'Become an organizer' in the menu", b"Become an organizer" in user.get("/").data)
     check("attendee gets 403 on the review page", user.get("/auth/applications").status_code == 403)
+
+    # CSRF: every form of the module carries a token and a POST without the right one is refused
+    check("account and review pages carry the CSRF token in their forms",
+          r.data.count(b'name="csrf_token"') == 3 and b'name="csrf_token"' in admin.get("/auth/applications").data)
+    r = user.post("/auth/account/name", data={"full_name": "Forged"}, no_token=True)
+    check("POST without the CSRF token gets 403", r.status_code == 403)
+    r = user.post("/auth/account/name", data={"full_name": "Forged", "csrf_token": "wrong"})
+    check("POST with a wrong CSRF token gets 403", r.status_code == 403)
+    cur.execute("SELECT full_name FROM users WHERE user_id = 2")
+    check("refused POSTs changed nothing", cur.fetchone()["full_name"] != "Forged")
 
     # FR-03 name and password
     user.post("/auth/account/name", data={"full_name": "Ayşe Y."})
@@ -651,6 +700,9 @@ def test_flask_accounts():
     check("name of an existing organizer is refused", b"already uses this name" in r.data)
     r = apply(user, "Ayşe Events", website="ftp://x")
     check("invalid website is refused", b"must start with http" in r.data)
+    r = apply(user, "Ayşe Events", contact_phone="+" + "1" * 20)
+    check("21-character phone number is refused with a message (no HTTP 500)",
+          r.status_code == 200 and b"valid phone number" in r.data)
     apply(user, "Ayşe Events", website="https://ayse.example.com")
     r = apply(user, "Ayşe Events 2")
     check("second application while one is pending gets 403", r.status_code == 403)
@@ -705,7 +757,7 @@ def test_flask_accounts():
     cur.execute("SELECT email FROM users WHERE user_id = 3")
     login(org, cur.fetchone()["email"])
     r = org.post("/auth/account/delete", data={"password": PW}, follow_redirects=True)
-    check("organizer with upcoming events cannot delete the account", b"upcoming published events" in r.data)
+    check("organizer with upcoming events cannot delete the account", b"ongoing published events" in r.data)
     r = admin.post("/auth/account/deactivate", data={"password": PW}, follow_redirects=True)
     check("admin cannot close the own account", b"Administrator accounts" in r.data)
 
@@ -733,6 +785,29 @@ def test_flask_accounts():
     cur.execute("SELECT (SELECT COUNT(*) FROM users WHERE email = 'temp@example.com') AS users, "
                 "(SELECT COUNT(*) FROM organizer_applications a WHERE a.organization_name = 'Temp Org') AS apps")
     check("user with no orders or events is deleted, applications cascade", cur.fetchone() == {"users": 0, "apps": 0})
+
+    # an organizer whose event is running right now keeps the role and the account
+    cur.execute("INSERT INTO events (event_id, organizer_id, venue_id, category_id, title, start_time, end_time, "
+                "status, created_at) VALUES (95, 9, 1, 1, 'Running now', NOW() - INTERVAL 1 HOUR, "
+                "NOW() + INTERVAL 2 HOUR, 'published', '2026-08-01 10:00:00')")
+    r = admin.post("/auth/organizers/9/revoke", follow_redirects=True)
+    cur.execute("SELECT role FROM users WHERE user_id = 9")
+    check("organizer with an ongoing event cannot be revoked", b"Not revoked" in r.data
+          and cur.fetchone()["role"] == "organizer")
+    g = app.test_client()
+    cur.execute("SELECT email FROM users WHERE user_id = 9")
+    login(g, cur.fetchone()["email"])
+    r = g.post("/auth/account/deactivate", data={"password": PW}, follow_redirects=True)
+    check("organizer with an ongoing event cannot deactivate the account", b"ongoing published events" in r.data)
+    cur.execute("DELETE FROM events WHERE event_id = 95")
+
+    # very long input is refused with a message, not a server error
+    h = app.test_client()
+    cur.execute("SELECT email FROM users WHERE user_id = 14")
+    login(h, cur.fetchone()["email"])
+    r = h.post("/auth/organizer-apply", data={"organization_name": "Uzun", "description": "ş" * 40000})
+    check("40,000-character description is refused with a message", r.status_code == 200
+          and b"at most 2,000 characters" in r.data)
 
     # a paid order for an upcoming event blocks closing the account until it is cancelled
     cur.execute("INSERT INTO ticket_types (ticket_type_id, event_id, name, price, quota, sales_start, sales_end) "

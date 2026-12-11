@@ -115,7 +115,7 @@ WHERE u.user_id = @uid;
 -- U  Admin takes the organizer role back (FR-07)
 -- ---------------------------------------------------------------------
 -- Role and profile change together, so "organizer" and "approved profile"
--- never disagree (Q-05). Not allowed while the organizer has upcoming
+-- never disagree (Q-05). Not allowed while the organizer has upcoming or ongoing
 -- published events: the profile UPDATE then changes no row and the
 -- application rolls back.
 START TRANSACTION;
@@ -124,7 +124,7 @@ SET status = 'revoked', revoked_at = NOW()
 WHERE user_id = @uid AND status = 'approved'
   AND NOT EXISTS (SELECT 1 FROM events e
                   WHERE e.organizer_id = @uid AND e.status = 'published'
-                    AND e.start_time > NOW());
+                    AND e.end_time > NOW());   -- upcoming or still running
 UPDATE users SET role = 'attendee'
 WHERE user_id = @uid AND role = 'organizer';
 COMMIT;

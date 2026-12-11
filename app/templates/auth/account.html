@@ -18,6 +18,7 @@
           {% endif %}
         </dl>
         <form method="post" action="{{ url_for('auth.change_name') }}" class="d-flex gap-2">
+          <input type="hidden" name="csrf_token" value="{{ auth_csrf_token() }}">
           <input class="form-control" name="full_name" value="{{ user.full_name }}" maxlength="100" required
                  aria-label="Full name">
           <button class="btn btn-outline-primary text-nowrap" type="submit">Save name</button>
@@ -29,6 +30,7 @@
       <div class="card-body">
         <h2 class="h5">Change password</h2>
         <form method="post" action="{{ url_for('auth.change_password') }}">
+          <input type="hidden" name="csrf_token" value="{{ auth_csrf_token() }}">
           <div class="mb-2"><input class="form-control" type="password" name="current" placeholder="Current password" required></div>
           <div class="mb-2"><input class="form-control" type="password" name="password" placeholder="New password (at least 8 characters)" required></div>
           <div class="mb-3"><input class="form-control" type="password" name="confirm" placeholder="Repeat new password" required></div>
@@ -70,6 +72,7 @@
           the account. <strong>Delete:</strong> your account is removed. If you have orders or events, they are kept
           for the records but your name and e-mail are erased.</p>
         <form method="post" class="d-flex flex-wrap gap-2">
+          <input type="hidden" name="csrf_token" value="{{ auth_csrf_token() }}">
           <input class="form-control" type="password" name="password" placeholder="Password" required
                  style="max-width: 14rem" aria-label="Password">
           <button class="btn btn-outline-danger" formaction="{{ url_for('auth.deactivate') }}"
