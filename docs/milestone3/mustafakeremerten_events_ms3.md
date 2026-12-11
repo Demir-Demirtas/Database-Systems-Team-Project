@@ -52,7 +52,7 @@ The generated rows follow the same rules as the application: only the approved o
 | `/events/new` | GET, POST | organizer | INSERT a draft at an active venue and category; refused if the venue has no capacity for that date |
 | `/events/<id>/edit` | GET, POST | owner | UPDATE; date, venue and category can change only while no ticket exists, with capacity and sales periods checked again |
 | `/events/<id>/publish` | POST | owner | UPDATE draft → published; needs a future start, at least one ticket type and a total quota within the capacity |
-| `/events/<id>/cancel` | POST | owner | One transaction: event → cancelled, its paid orders → cancelled (`cancelled_at = GREATEST(NOW(), created_at)`); only for an upcoming published event |
+| `/events/<id>/cancel` | POST | owner | One transaction: event → cancelled, its paid orders → cancelled (`cancelled_at = GREATEST(NOW(), created_at)`); only for an upcoming published event with no checked-in ticket (check-in opens 3 hours before the start) |
 | `/events/<id>/delete` | POST | owner | DELETE only when no ticket exists; otherwise the user is asked to cancel |
 | `/events/<id>/ticket-types` | GET, POST | owner | List types with tickets sold; INSERT a type if its sales end by the event start and the quota fits the capacity |
 | `/events/<id>/ticket-types/<tt>/edit` | GET, POST | owner | UPDATE only while the type has no tickets; capacity checked again |
@@ -118,7 +118,7 @@ WHERE o.status = 'paid'
 
 ## 6. Testing
 
-`tests/test_events_module.py` runs through the Flask test client against the local demo database. Temporary events are deleted again and changed demo rows are restored. The 13 tests cover:
+`tests/test_events_module.py` runs through the Flask test client against the local demo database. Temporary events are deleted again and changed demo rows are restored. The 15 tests cover:
 
 - search shows only upcoming published events, keyword search, hostile keywords such as `a@b.com`, `(`, `--` or an SQL fragment, filters and keyset paging
 - draft visibility, the cancelled-event page, 404 for unknown events
@@ -127,10 +127,11 @@ WHERE o.status = 'paid'
 - form validation (past start, end before start, blank title)
 - capacity on the event date for adding and editing ticket types, sales ending after the event start
 - an event with sold tickets: rescheduling refused, title change allowed, sold ticket type and event cannot be removed
-- a past event cannot be cancelled
+- a past event cannot be cancelled, and neither can an event with a checked-in ticket
+- out-of-range price filters such as `1e999` or `inf` are ignored instead of causing an error
 - the links to the social module (organizer page, Save, Follow) and that the "Buy tickets" link appears only when the ticketing module provides its purchase page
 
-Result on MySQL with the team's current main (including the social module): the events tests pass (13 passed), and the whole team suite passes in one run (67 passed). `sql/events_crud.sql` and `sql/events_queries.sql` also run without errors and leave the sample data unchanged.
+Result on MySQL with the team's current main (including the social module): the events tests pass (15 passed), and the whole team suite passes in one run (149 passed). `sql/events_crud.sql` and `sql/events_queries.sql` also run without errors and leave the sample data unchanged.
 
 ## 7. Screenshots
 
