@@ -79,8 +79,8 @@ copy, all changes rolled back):
 
 | Table | Method | Inserted rows |
 |---|---|---|
-| follows | `scripts/generate_social_data.py`, Python `random`, fixed seed 20261209 | 67 |
-| favorites | same script | 136 |
+| follows | `scripts/generate_social_data.py`, Python `random`, fixed seed 20261209 | 67 in `data.sql`, 6,738 in `generated_social_data.sql` |
+| favorites | same script | 136 in `data.sql`, 12,604 in `generated_social_data.sql` |
 
 How the generator works: it reads the parent rows from a database loaded with `schema.sql` and
 `data.sql`, then rewrites only the social section of `data.sql` with explicit `INSERT … VALUES`
@@ -89,6 +89,18 @@ rows, so `data.sql` stays a plain SQL file that anyone can load and review. Popu
 distribution, so some users are very active and others are not. With `--output` the same script
 writes a separate bulk file for a large demo database, with `--target-follows` and
 `--target-favorites` setting the totals.
+
+The bulk file `sql/generated_social_data.sql` is built on top of the team's other generated files
+(users 41–3040, events 31–5030, orders and tickets) and is loaded last:
+
+```bash
+python scripts/generate_social_data.py --output sql/generated_social_data.sql
+mysql -u root -p data_menders < sql/generated_social_data.sql
+```
+
+It holds 6,738 follows and 12,604 favorites from 2,822 generated attendees, on 69 approved organizers
+and 4,682 events; 10,361 favorites are on events after the snapshot time. It follows the same rules as
+the rows in `data.sql`, and the same command on the same parent data rebuilds it byte for byte.
 
 ```bash
 mysql -u root -p < sql/schema.sql
@@ -196,9 +208,12 @@ No table or column changed.
 ## 6. Testing
 
 `python -m pytest tests/test_social_module.py -v` builds `data_menders_social_test` from `schema.sql`
-and `data.sql`, runs 20 tests and drops the database at the end:
+and `data.sql`, runs 21 tests and drops the database at the end:
 
 - **Sample data:** follows the README ID plan, consistent timestamps, the demo user's rows.
+- **Bulk file:** in a second throw-away database (`data_menders_social_bulk_test`) with all generated
+  files loaded, the generator rebuilds `generated_social_data.sql` byte for byte, the file adds exactly the
+  rows its header states, and every row follows the same rules.
 - **Constraints and cascades:** the table in section 2.
 - **`social_crud.sql`:** runs end to end and ends with `follows_unchanged = 1, favorites_unchanged = 1`.
 - **Q-S1 … Q-S6** are checked against independent counts:
