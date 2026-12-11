@@ -463,6 +463,7 @@ def test_simultaneous_follows(app, db):
 
 # ---------------------------------------------------------------- 5. bulk file (sql/generated_social_data.sql)
 BULK_DB = "data_menders_social_bulk_test"
+BULK_TARGETS = ["--target-follows", "10000", "--target-favorites", "20000"]   # the Milestone 2 volume
 PARENT_FILES = ("data.sql", "generated_users_data.sql", "generated_venues_data.sql",
                 "generated_events_data.sql", "generated_orders_data.sql")
 BULK_RULES = {
@@ -521,12 +522,13 @@ def test_bulk_file_is_reproducible_and_consistent(bulk):
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "generated_social_data.sql")
         subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "generate_social_data.py"),
-                        "--db", BULK_DB, "--output", out], check=True, capture_output=True)
+                        "--db", BULK_DB, "--output", out, *BULK_TARGETS], check=True, capture_output=True)
         with open(out, encoding="utf-8") as f:
             regenerated = f.read()
     with open(os.path.join(ROOT, "sql", "generated_social_data.sql"), encoding="utf-8") as f:
         committed = f.read()
-    assert regenerated == committed, "re-run scripts/generate_social_data.py --output sql/generated_social_data.sql"
+    assert regenerated == committed, ("re-run scripts/generate_social_data.py --output sql/generated_social_data.sql "
+                                      + " ".join(BULK_TARGETS))
     # 2. It loads, adds the counts its header states, and every row follows the rules.
     before = (scalar(bulk, "SELECT COUNT(*) FROM follows"), scalar(bulk, "SELECT COUNT(*) FROM favorites"))
     _load_big_file(bulk, "generated_social_data.sql")
