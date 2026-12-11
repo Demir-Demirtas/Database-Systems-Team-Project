@@ -34,6 +34,7 @@ sql/
   generated_venues_data.sql  optional extra venues 11–200 and categories 9–12 (demo only)
   generated_events_data.sql  optional extra events 31–5030 and ticket types 61–10440 (demo only)
   generated_orders_data.sql  optional extra orders 41–35040 and tickets 81–99707 (demo only)
+  generated_social_data.sql  optional extra follows and favorites of the generated users (demo only)
   <module>_crud.sql  CRUD statements of each module, runnable in the MySQL client
   <module>_queries.sql  complex queries planned in Milestone 2
 scripts/
@@ -43,7 +44,7 @@ scripts/
   generate_events_data.py  writes sql/generated_events_data.sql
   generate_orders_data.py  prints the orders/tickets section of sql/data.sql
   generate_bulk_orders_data.py  writes sql/generated_orders_data.sql
-  generate_social_data.py  rewrites the follows/favorites section of sql/data.sql (--output: bulk file)
+  generate_social_data.py  rewrites the follows/favorites section of sql/data.sql; --output writes sql/generated_social_data.sql
 tests/               test_accounts_module.py, test_admin_*.py, test_social_module.py, test_tickets_module.py (see "Tests")
 docs/
   milestone2/        per-member Milestone 2 documents
@@ -148,7 +149,10 @@ anonymized accounts; password `DemoPass123!`); load it first, right after `data.
 `sql/generated_events_data.sql` adds events 31–5030 and ticket types 61–10440 at those venues; load it
 after `generated_venues_data.sql`, also only into a demo database.
 `sql/generated_orders_data.sql` adds orders 41–35040 and tickets 81–99707 (buyers are the active
-generated users, only on the generated published events); load it last, after `generated_events_data.sql`.
+generated users, only on the generated published events); load it after `generated_events_data.sql`.
+`sql/generated_social_data.sql` adds 6,738 follows and 12,604 favorites of the generated attendees; load it
+last, after `generated_orders_data.sql`. It is rebuilt from the files above with
+`python scripts/generate_social_data.py --output sql/generated_social_data.sql`.
 Every row must satisfy the constraints in `schema.sql`; check with a fresh load:
 
 ```bash

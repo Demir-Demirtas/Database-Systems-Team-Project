@@ -9,8 +9,11 @@ What it checks
      sql/social_queries.sql return what the design says (Q-S1 … Q-S6).
   4. The Flask routes: feed, saved events, following, organizer page, dashboard; login, role and
      CSRF checks; ownership; paging; two simultaneous follows of the same organizer.
+  5. sql/generated_social_data.sql: the generator rebuilds it byte for byte from the other generated
+     files, and its rows follow the same rules as the sample data.
 
-Safety: everything runs in a throw-away database `data_menders_social_test` on a local server;
+Safety: everything runs in throw-away databases `data_menders_social_test` and
+`data_menders_social_bulk_test` on a local server;
 your `data_menders` database is not touched.
 
 Usage (project root, virtual environment active, MySQL running, .env filled in):
@@ -18,7 +21,9 @@ Usage (project root, virtual environment active, MySQL running, .env filled in):
 """
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import threading
 from decimal import Decimal
 
@@ -454,6 +459,82 @@ def test_simultaneous_follows(app, db):
     [t.join() for t in threads]
     assert codes == [302, 302], "neither request may fail with HTTP 500"
     assert scalar(c, "SELECT COUNT(*) FROM follows WHERE user_id = 15 AND organizer_id = 10") == 1
+
+
+# ---------------------------------------------------------------- 5. bulk file (sql/generated_social_data.sql)
+BULK_DB = "data_menders_social_bulk_test"
+PARENT_FILES = ("data.sql", "generated_users_data.sql", "generated_venues_data.sql",
+                "generated_events_data.sql", "generated_orders_data.sql")
+BULK_RULES = {
+    "followers and savers are active, not deleted attendees, never users 5-8":
+        """SELECT COUNT(*) FROM (SELECT user_id FROM follows UNION ALL SELECT user_id FROM favorites) x
+           JOIN users u USING (user_id) WHERE u.role <> 'attendee' OR NOT u.is_active
+           OR u.deleted_at IS NOT NULL OR u.user_id BETWEEN 5 AND 8""",
+    "follows only of approved organizers, after sign-up and approval, before the snapshot":
+        """SELECT COUNT(*) FROM follows f JOIN users u ON u.user_id = f.user_id
+           JOIN organizer_profiles op ON op.user_id = f.organizer_id
+           WHERE op.status <> 'approved' OR f.created_at <= u.created_at OR f.created_at <= op.approved_at
+              OR f.created_at > '2026-12-08 22:00:00'""",
+    "favorites only of published/cancelled events, saved before start and cancellation":
+        """SELECT COUNT(*) FROM favorites f JOIN users u ON u.user_id = f.user_id
+           JOIN events e ON e.event_id = f.event_id
+           WHERE e.status = 'draft' OR f.created_at <= u.created_at OR f.created_at <= e.created_at
+              OR f.created_at >= e.start_time OR f.created_at >= COALESCE(e.cancelled_at, e.start_time)""",
+    "nobody saves their own event": "SELECT COUNT(*) FROM favorites f JOIN events e USING (event_id) WHERE e.organizer_id = f.user_id",
+}
+
+
+def _load_big_file(cur, name):
+    """Run a generated file statement by statement (its statements end with ';' at a line end)."""
+    with open(os.path.join(ROOT, "sql", name), encoding="utf-8") as f:
+        text = f.read().replace("data_menders", BULK_DB)
+    parts = statements(text) if name == "data.sql" else re.split(r";\s*\n", text)
+    for stmt in parts:
+        stmt = "\n".join(line for line in stmt.splitlines() if not line.lstrip().startswith("--")).strip()
+        if stmt:
+            cur.execute(stmt)
+            if cur.with_rows:
+                cur.fetchall()
+
+
+@pytest.fixture(scope="module")
+def bulk(db):
+    """Parents of every generated file loaded, without the social bulk file yet."""
+    needed = PARENT_FILES[1:] + ("generated_social_data.sql",)
+    if not all(os.path.exists(os.path.join(ROOT, "sql", f)) for f in needed):
+        pytest.skip("The generated data files are not all present.")
+    conn = connect()
+    cur = conn.cursor()
+    cur.execute(f"DROP DATABASE IF EXISTS {BULK_DB}")
+    for stmt in statements(sql_file("schema.sql").replace(TEST_DB, BULK_DB)):
+        cur.execute(stmt)
+    cur.execute(f"USE {BULK_DB}")
+    for name in PARENT_FILES:
+        _load_big_file(cur, name)
+    yield cur
+    cur.execute(f"DROP DATABASE IF EXISTS {BULK_DB}")
+    conn.close()
+
+
+def test_bulk_file_is_reproducible_and_consistent(bulk):
+    # 1. The generator, run on the same parents, writes exactly the committed file.
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "generated_social_data.sql")
+        subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "generate_social_data.py"),
+                        "--db", BULK_DB, "--output", out], check=True, capture_output=True)
+        with open(out, encoding="utf-8") as f:
+            regenerated = f.read()
+    with open(os.path.join(ROOT, "sql", "generated_social_data.sql"), encoding="utf-8") as f:
+        committed = f.read()
+    assert regenerated == committed, "re-run scripts/generate_social_data.py --output sql/generated_social_data.sql"
+    # 2. It loads, adds the counts its header states, and every row follows the rules.
+    before = (scalar(bulk, "SELECT COUNT(*) FROM follows"), scalar(bulk, "SELECT COUNT(*) FROM favorites"))
+    _load_big_file(bulk, "generated_social_data.sql")
+    header = re.search(r"-- (\d+) follows and (\d+) favorites", committed)
+    assert (scalar(bulk, "SELECT COUNT(*) FROM follows") - before[0],
+            scalar(bulk, "SELECT COUNT(*) FROM favorites") - before[1]) == (int(header[1]), int(header[2]))
+    for rule, sql in BULK_RULES.items():
+        assert scalar(bulk, sql) == 0, rule
 
 
 if __name__ == "__main__":
