@@ -150,9 +150,9 @@ anonymized accounts; password `DemoPass123!`); load it first, right after `data.
 after `generated_venues_data.sql`, also only into a demo database.
 `sql/generated_orders_data.sql` adds orders 41–35040 and tickets 81–99707 (buyers are the active
 generated users, only on the generated published events); load it after `generated_events_data.sql`.
-`sql/generated_social_data.sql` adds 6,738 follows and 12,604 favorites of the generated attendees; load it
+`sql/generated_social_data.sql` adds 9,970 follows and 20,137 favorites of the generated attendees; load it
 last, after `generated_orders_data.sql`. It is rebuilt from the files above with
-`python scripts/generate_social_data.py --output sql/generated_social_data.sql`.
+`python scripts/generate_social_data.py --output sql/generated_social_data.sql --target-follows 10000 --target-favorites 20000`.
 Every row must satisfy the constraints in `schema.sql`; check with a fresh load:
 
 ```bash

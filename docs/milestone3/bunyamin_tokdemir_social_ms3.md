@@ -79,8 +79,8 @@ copy, all changes rolled back):
 
 | Table | Method | Inserted rows |
 |---|---|---|
-| follows | `scripts/generate_social_data.py`, Python `random`, fixed seed 20261209 | 67 in `data.sql`, 6,738 in `generated_social_data.sql` |
-| favorites | same script | 136 in `data.sql`, 12,604 in `generated_social_data.sql` |
+| follows | `scripts/generate_social_data.py`, Python `random`, fixed seed 20261209 | 67 in `data.sql`, 9,970 in `generated_social_data.sql` (10,037 in total) |
+| favorites | same script | 136 in `data.sql`, 20,137 in `generated_social_data.sql` (20,273 in total) |
 
 How the generator works: it reads the parent rows from a database loaded with `schema.sql` and
 `data.sql`, then rewrites only the social section of `data.sql` with explicit `INSERT … VALUES`
@@ -94,13 +94,16 @@ The bulk file `sql/generated_social_data.sql` is built on top of the team's othe
 (users 41–3040, events 31–5030, orders and tickets) and is loaded last:
 
 ```bash
-python scripts/generate_social_data.py --output sql/generated_social_data.sql
+python scripts/generate_social_data.py --output sql/generated_social_data.sql --target-follows 10000 --target-favorites 20000
 mysql -u root -p data_menders < sql/generated_social_data.sql
 ```
 
-It holds 6,738 follows and 12,604 favorites from 2,822 generated attendees, on 69 approved organizers
-and 4,682 events; 10,361 favorites are on events after the snapshot time. It follows the same rules as
-the rows in `data.sql`, and the same command on the same parent data rebuilds it byte for byte.
+It holds 9,970 follows and 20,137 favorites from 2,826 generated attendees, on 69 approved organizers
+and 4,682 events; 16,634 favorites are on events after the snapshot time. Together with the rows in
+`data.sql` the database has 10,037 follows and 20,273 favorites, the volume planned in Milestone 2
+(about 10,000 and 20,000). An attendee follows 3.7 organizers and saves 7.2 events on average (at most
+15 and 37). The file follows the same rules as the rows in `data.sql`, and the same command on the same
+parent data rebuilds it byte for byte.
 
 ```bash
 mysql -u root -p < sql/schema.sql
