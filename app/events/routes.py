@@ -206,7 +206,8 @@ def index():
     after_id = _to_int(args.get("after_id"))
 
     conditions = ["e.status = 'published'", "e.start_time >= %s"]
-    params = [date_from or _db_now()]
+    now = _db_now()
+    params = [max(date_from, now) if date_from else now]       # a past "from" date shows no past events
     if date_to:
         conditions.append("e.start_time < %s")
         params.append(date_to)
