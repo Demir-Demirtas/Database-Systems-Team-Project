@@ -16,8 +16,6 @@ SET @max_price  = 300;
 SET @keyword    = 'rock*';   -- already cleaned by the application, see search_terms() in app/events/routes.py
 SET @last_start = '2027-12-11 20:00:00';   -- last row of the previous search page
 SET @last_id    = 11;
-SET @org_last_start = '2027-03-06 19:00:00';   -- last row of the previous page of the organizer's list
-SET @org_last_id    = 17;
 SET @min_events = 2;
 
 -- Q-10: event search with filters and paging (FR-12, NFR-05)
@@ -91,7 +89,7 @@ GROUP BY tt.ticket_type_id, tt.name, tt.price, tt.quota, tt.sales_start, tt.sale
 ORDER BY tt.price;
 
 -- Q-12: organizer's events with sales and "can be deleted" (FR-09, FR-10)
--- LEFT JOINs over four tables, COUNT(DISTINCT), SUM, GROUP BY. Newest first, 20 per page.
+-- LEFT JOINs over four tables, COUNT(DISTINCT), SUM, GROUP BY. All tabs, newest first, 20 per page.
 SELECT e.event_id, e.title, e.start_time, e.status,
        COUNT(DISTINCT tt.ticket_type_id) AS type_count,
        COUNT(o.order_id) AS tickets_sold,
@@ -106,7 +104,13 @@ GROUP BY e.event_id, e.title, e.start_time, e.status
 ORDER BY e.start_time DESC, e.event_id DESC
 LIMIT 20;
 
--- Q-12, next page: keyset paging, continuing after the last row of the previous page.
+-- Q-12, one tab and page as on My events: the "Upcoming" tab (published, not started yet),
+-- soonest first, page 2 (rows 21-40). The page uses numbered pages with OFFSET here: one
+-- organizer's list is small, so skipping rows is cheap, and "jump to page 7" is useful.
+-- The other tabs only change the WHERE line and the ORDER BY:
+--   Past      e.status = 'published' AND e.start_time <= NOW()   ORDER BY e.start_time DESC, e.event_id DESC
+--   Drafts    e.status = 'draft'                                 ORDER BY e.start_time, e.event_id
+--   Cancelled e.status = 'cancelled'                             ORDER BY e.start_time DESC, e.event_id DESC
 SELECT e.event_id, e.title, e.start_time, e.status,
        COUNT(DISTINCT tt.ticket_type_id) AS type_count,
        COUNT(o.order_id) AS tickets_sold,
@@ -117,10 +121,19 @@ LEFT JOIN ticket_types tt ON tt.event_id = e.event_id
 LEFT JOIN tickets t       ON t.ticket_type_id = tt.ticket_type_id
 LEFT JOIN orders o        ON o.order_id = t.order_id AND o.status = 'paid'
 WHERE e.organizer_id = @organizer
-  AND (e.start_time, e.event_id) < (@org_last_start, @org_last_id)
+  AND e.status = 'published' AND e.start_time > NOW()
 GROUP BY e.event_id, e.title, e.start_time, e.status
-ORDER BY e.start_time DESC, e.event_id DESC
-LIMIT 20;
+ORDER BY e.start_time, e.event_id
+LIMIT 20 OFFSET 20;
+
+-- Q-12, tab counts shown on the tabs (one pass over the organizer's events).
+SELECT COALESCE(SUM(status = 'published' AND start_time > NOW()), 0)  AS upcoming,
+       COALESCE(SUM(status = 'published' AND start_time <= NOW()), 0) AS past,
+       COALESCE(SUM(status = 'draft'), 0)                             AS drafts,
+       COALESCE(SUM(status = 'cancelled'), 0)                         AS cancelled,
+       COUNT(*)                                                       AS `all`
+FROM events
+WHERE organizer_id = @organizer;
 
 -- Q-13: organizer's published events in the next 7 days without a paid ticket (FR-20)
 -- Nested NOT EXISTS subquery.
