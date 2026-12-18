@@ -2,7 +2,7 @@
 
 Public:     GET  /events/                      search and filter published events (FR-12, Q-10, Q-15)
             GET  /events/<id>                  event page with ticket types and seats (FR-12, Q-11, Q-14)
-Organizer:  GET  /events/mine                  own events with sales (FR-09, FR-10, Q-12, Q-13)
+Organizer:  GET  /events/mine                  own events in tabs, numbered pages (FR-09, FR-10, Q-12, Q-13)
             GET/POST /events/new               create a draft (FR-09)
             GET/POST /events/<id>/edit         edit (FR-09)
             POST /events/<id>/publish|cancel|delete                  (FR-09, FR-10)
@@ -14,10 +14,10 @@ Writes lock rows in the order used by venue management: venue, then event, then 
 import re
 import secrets
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, session, url_for
 from mysql.connector import Error, IntegrityError
 from werkzeug.routing import BuildError
 
@@ -183,6 +183,55 @@ def _db_error_message(exc, default):
 # ---------------------------------------------------------------------------
 # FR-12: search, filters and the event page
 # ---------------------------------------------------------------------------
+# Sort orders of the search. Each is a fixed ORDER BY and the matching keyset (the same columns, so
+# "Next page" continues exactly after the last row shown). Events without an open ticket type sort
+# last by price. Only these fixed fragments are joined into the SQL text (NFR-06).
+NO_PRICE = Decimal("100000000000")
+SEARCH_SORTS = {
+    "date":   {"label": "Soonest first", "order": "e.start_time, e.event_id",
+               "key": "(e.start_time, e.event_id) > (%s, %s)", "cursor": ("after_start", "after_id")},
+    "price":  {"label": "Lowest price", "order": "COALESCE(p.min_price, 100000000000), e.start_time, e.event_id",
+               "key": "(COALESCE(p.min_price, 100000000000), e.start_time, e.event_id) > (%s, %s, %s)",
+               "cursor": ("after_price", "after_start", "after_id")},
+    "newest": {"label": "Newly added", "order": "e.created_at DESC, e.event_id DESC",
+               "key": "(e.created_at, e.event_id) < (%s, %s)", "cursor": ("after_created", "after_id")},
+}
+CURSOR_ARGS = ("after_start", "after_id", "after_price", "after_created", "pg")
+
+
+def _parse_cursor_dt(value):
+    """Cursor dates include seconds (created_at has them); accept the form format too."""
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+    except (TypeError, ValueError):
+        return _parse_dt(value)
+
+
+def _price_arg(value):
+    """A price from the address bar, or None if empty or outside DECIMAL(10,2)."""
+    try:
+        price = Decimal((value or "").strip())
+    except InvalidOperation:
+        return None
+    # Only finite values in the range of ticket_types.price; "inf", "nan" or "1e999" would
+    # otherwise reach MySQL and fail. Anything else means "no price filter".
+    return price if price.is_finite() and 0 <= price <= MAX_PRICE else None
+
+
+def quick_ranges(now):
+    """Date shortcuts of the search page as (label, from, to) in the form's format."""
+    day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    saturday = day + timedelta(days=(5 - day.weekday()) % 7)
+    if day.weekday() == 6:                      # on Sunday, "this weekend" is today
+        saturday = day - timedelta(days=1)
+    ranges = [("Today", now, day + timedelta(days=1)),
+              ("Tomorrow", day + timedelta(days=1), day + timedelta(days=2)),
+              ("This weekend", max(saturday, now), saturday + timedelta(days=2)),
+              ("Next 7 days", now, now + timedelta(days=7)),
+              ("Next 30 days", now, now + timedelta(days=30))]
+    return [(label, a.strftime(DATE_INPUT), b.strftime(DATE_INPUT)) for label, a, b in ranges]
+
+
 @bp.route("/")
 def index():
     """Q-10: search published, upcoming events of approved, active organizers; keyset paging."""
@@ -192,18 +241,12 @@ def index():
     city = args.get("city", "").strip()[:100]
     date_from = _parse_dt(args.get("from", ""))
     date_to = _parse_dt(args.get("to", ""))
-    max_price = None
-    if args.get("max_price", "").strip():
-        try:
-            max_price = Decimal(args["max_price"].strip())
-        except InvalidOperation:
-            max_price = None
-        # Only finite values in the range of ticket_types.price (DECIMAL(10,2)); "inf", "nan" or
-        # "1e999" would otherwise reach MySQL and fail. Anything else means "no price filter".
-        if max_price is not None and not (max_price.is_finite() and 0 <= max_price <= MAX_PRICE):
-            max_price = None
-    after_start = _parse_dt(args.get("after_start", ""))
-    after_id = _to_int(args.get("after_id"))
+    max_price = _price_arg(args.get("max_price")) if args.get("max_price", "").strip() else None
+    on_sale = args.get("on_sale") == "1"
+    sort = args.get("sort", "date")
+    if sort not in SEARCH_SORTS:
+        sort = "date"
+    spec = SEARCH_SORTS[sort]
 
     conditions = ["e.status = 'published'", "e.start_time >= %s"]
     now = _db_now()
@@ -220,34 +263,60 @@ def index():
     if max_price is not None:
         conditions.append("p.min_price <= %s")
         params.append(max_price)
+    if on_sale:
+        conditions.append("p.open_types > 0")
     terms = search_terms(keyword)
     if terms:
         conditions.append("MATCH(e.title, e.description) AGAINST (%s IN BOOLEAN MODE)")
         params.append(terms)
-    if after_start and after_id:
-        conditions.append("(e.start_time, e.event_id) > (%s, %s)")
-        params.extend((after_start, after_id))
 
-    rows = query("""SELECT e.event_id, e.title, e.start_time, v.name AS venue, v.city,
-                           c.name AS category, op.organization_name, p.min_price
-                    FROM events e
-                    JOIN venues v              ON v.venue_id    = e.venue_id
-                    JOIN event_categories c    ON c.category_id = e.category_id
-                    JOIN organizer_profiles op ON op.user_id    = e.organizer_id AND op.status = 'approved'
-                    JOIN users u               ON u.user_id     = op.user_id AND u.is_active = TRUE
-                    LEFT JOIN (SELECT event_id, MIN(price) AS min_price
-                               FROM ticket_types WHERE sales_end > NOW() GROUP BY event_id) p
-                           ON p.event_id = e.event_id
-                    WHERE """ + " AND ".join(conditions) + """
-                    ORDER BY e.start_time, e.event_id
-                    LIMIT %s""", tuple(params) + (PAGE_SIZE + 1,))
+    # Keyset cursor of the chosen sort: every part must be present and valid, otherwise page 1.
+    cursor = []
+    for name in spec["cursor"]:
+        raw = args.get(name, "")
+        value = {"after_start": _parse_cursor_dt, "after_created": _parse_cursor_dt,
+                 "after_id": _to_int, "after_price": _price_arg}[name](raw)
+        if name == "after_price" and value is None and raw == "none":
+            value = NO_PRICE
+        cursor.append(value)
+    later_page = all(v is not None for v in cursor)
+    page_no = max(_to_int(args.get("pg")) or 1, 1) if later_page else 1
+
+    source = """FROM events e
+                JOIN venues v              ON v.venue_id    = e.venue_id
+                JOIN event_categories c    ON c.category_id = e.category_id
+                JOIN organizer_profiles op ON op.user_id    = e.organizer_id AND op.status = 'approved'
+                JOIN users u               ON u.user_id     = op.user_id AND u.is_active = TRUE
+                LEFT JOIN (SELECT event_id,
+                                  MIN(CASE WHEN sales_end > NOW() THEN price END)       AS min_price,
+                                  SUM(sales_start <= NOW() AND sales_end > NOW())       AS open_types,
+                                  MIN(CASE WHEN sales_start > NOW() THEN sales_start END) AS next_sales
+                           FROM ticket_types GROUP BY event_id) p
+                       ON p.event_id = e.event_id
+                WHERE """ + " AND ".join(conditions)
+    total = query("SELECT COUNT(*) AS n " + source, tuple(params), one=True)["n"]
+    page_params = list(params)
+    keyset = ""
+    if later_page:
+        keyset = " AND " + spec["key"]
+        page_params.extend(cursor)
+    rows = query("""SELECT e.event_id, e.title, e.start_time, e.end_time, e.created_at, v.name AS venue, v.city,
+                           c.category_id, c.name AS category, e.organizer_id, op.organization_name,
+                           p.min_price, COALESCE(p.open_types, 0) AS open_types, p.next_sales
+                    """ + source + keyset + """
+                    ORDER BY """ + spec["order"] + """
+                    LIMIT %s""", tuple(page_params) + (PAGE_SIZE + 1,))
     has_next = len(rows) > PAGE_SIZE
     rows = rows[:PAGE_SIZE]
     next_args = None
     if has_next:
-        next_args = {k: v for k, v in args.items() if k not in ("after_start", "after_id")}
-        next_args.update(after_start=rows[-1]["start_time"].strftime(DATE_INPUT),
-                         after_id=rows[-1]["event_id"])
+        last = rows[-1]
+        values = {"after_start": last["start_time"].strftime("%Y-%m-%dT%H:%M:%S"),
+                  "after_created": last["created_at"].strftime("%Y-%m-%dT%H:%M:%S"),
+                  "after_id": last["event_id"],
+                  "after_price": "none" if last["min_price"] is None else f"{last['min_price']:.2f}"}
+        next_args = {k: v for k, v in args.items() if k not in CURSOR_ARGS}
+        next_args.update({name: values[name] for name in spec["cursor"]}, pg=page_no + 1)
 
     categories = query("SELECT category_id, name FROM event_categories WHERE is_active = TRUE ORDER BY name")
     cities = query("SELECT DISTINCT city FROM venues ORDER BY city")
@@ -260,11 +329,21 @@ def index():
                        GROUP BY v.city, c.category_id, c.name
                        HAVING COUNT(*) >= %s
                        ORDER BY upcoming_events DESC, v.city LIMIT 6""", (2,))
-    filters = {"q": keyword, "category": category, "city": city,
-               "from": args.get("from", ""), "to": args.get("to", ""), "max_price": args.get("max_price", "")}
+    filters = {"q": keyword, "category": category, "city": city, "from": args.get("from", ""),
+               "to": args.get("to", ""), "max_price": args.get("max_price", "") if max_price is not None else "",
+               "on_sale": "1" if on_sale else "", "sort": sort if sort != "date" else ""}
+    filters = {k: v for k, v in filters.items() if v not in ("", None)}
+    category_names = {c["category_id"]: c["name"] for c in categories}
+
+    def without(*keys):
+        """The current filters minus some keys: the links that remove one filter chip."""
+        return {k: v for k, v in filters.items() if k not in keys}
     return render_template("events/index.html", rows=rows, filters=filters, categories=categories,
-                           cities=cities, popular=popular, next_args=next_args,
-                           is_later_page=bool(after_start and after_id), keyword_ignored=bool(keyword and not terms))
+                           category_names=category_names, cities=cities, popular=popular,
+                           next_args=next_args, is_later_page=later_page, page_no=page_no, total=total,
+                           pages=max(1, -(-total // PAGE_SIZE)), sorts=SEARCH_SORTS, sort=sort,
+                           quick=quick_ranges(now), now=now, without=without,
+                           keyword_ignored=bool(keyword and not terms))
 
 
 @bp.route("/<int:event_id>")
@@ -321,42 +400,138 @@ def detail(event_id):
             buy_url = url_for("tickets.buy", event_id=event_id)
         except BuildError:
             buy_url = None
+    # "You may also like": upcoming events of the same category (same city first), and more events of
+    # the same organizer. Only published events of approved, active organizers, as in the search.
+    listed = """FROM events e2
+                JOIN venues v2              ON v2.venue_id = e2.venue_id
+                JOIN organizer_profiles op2 ON op2.user_id = e2.organizer_id AND op2.status = 'approved'
+                JOIN users u2               ON u2.user_id  = op2.user_id AND u2.is_active = TRUE
+                WHERE e2.status = 'published' AND e2.start_time > NOW() AND e2.event_id <> %s"""
+    similar = query("SELECT e2.event_id, e2.title, e2.start_time, v2.city " + listed + """
+                       AND e2.category_id = %s
+                     ORDER BY (v2.city = %s) DESC, e2.start_time, e2.event_id LIMIT 4""",
+                    (event_id, event["category_id"], event["city"]))
+    from_organizer = query("SELECT e2.event_id, e2.title, e2.start_time, v2.city " + listed + """
+                              AND e2.organizer_id = %s
+                            ORDER BY e2.start_time, e2.event_id LIMIT 4""", (event_id, event["organizer_id"]))
+    stats = None
+    if is_owner or is_admin:
+        stats = {"sold": sum(t["quota"] - t["remaining"] for t in types), "seats": sum(t["quota"] for t in types),
+                 "revenue": sum((t["quota"] - t["remaining"]) * t["price"] for t in types)}
     return render_template("events/detail.html", event=event, types=types, is_owner=is_owner,
                            capacity=capacity["capacity"] if capacity else None, has_tickets=sold > 0,
-                           buy_url=buy_url)
+                           buy_url=buy_url, similar=similar, from_organizer=from_organizer, stats=stats,
+                           now=_db_now())
+
+
+def _ics_text(value):
+    """Escape text for an iCalendar property (RFC 5545): backslash, comma, semicolon, new lines."""
+    value = (value or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+    return value.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "")
+
+
+@bp.route("/<int:event_id>/calendar.ics")
+def calendar(event_id):
+    """Download a published event as an .ics file, so visitors can add it to their calendar."""
+    event = query("""SELECT e.event_id, e.title, e.description, e.start_time, e.end_time, e.status,
+                            v.name AS venue, v.address, v.city
+                     FROM events e
+                     JOIN venues v              ON v.venue_id = e.venue_id
+                     JOIN organizer_profiles op ON op.user_id = e.organizer_id AND op.status = 'approved'
+                     JOIN users u               ON u.user_id  = op.user_id AND u.is_active = TRUE
+                     WHERE e.event_id = %s AND e.status = 'published'""", (event_id,), one=True)
+    if event is None:
+        abort(404)
+    stamp = "%Y%m%dT%H%M%S"
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Data Menders//Local Events//EN", "BEGIN:VEVENT",
+             f"UID:event-{event['event_id']}@data-menders.local",
+             f"DTSTAMP:{_db_now().strftime(stamp)}",
+             f"DTSTART:{event['start_time'].strftime(stamp)}",
+             f"DTEND:{event['end_time'].strftime(stamp)}",
+             "SUMMARY:" + _ics_text(event["title"]),
+             "LOCATION:" + _ics_text(f"{event['venue']}, {event['address']}, {event['city']}"),
+             "DESCRIPTION:" + _ics_text((event["description"] or "")[:1000]),
+             "URL:" + url_for("events.detail", event_id=event_id, _external=True),
+             "END:VEVENT", "END:VCALENDAR"]
+    return Response("\r\n".join(lines) + "\r\n", mimetype="text/calendar",
+                    headers={"Content-Disposition": f"attachment; filename=event-{event_id}.ics"})
 
 
 # ---------------------------------------------------------------------------
 # FR-09 / FR-10: the organizer's events
 # ---------------------------------------------------------------------------
+# Tabs of "My events": a fixed WHERE fragment and ORDER BY for each (never built from user input).
+# Upcoming events and drafts are listed soonest first; past and cancelled ones most recent first.
+MY_EVENT_TABS = {
+    "upcoming":  ("e.status = 'published' AND e.start_time > NOW()",  "e.start_time, e.event_id"),
+    "past":      ("e.status = 'published' AND e.start_time <= NOW()", "e.start_time DESC, e.event_id DESC"),
+    "drafts":    ("e.status = 'draft'",                               "e.start_time, e.event_id"),
+    "cancelled": ("e.status = 'cancelled'",                           "e.start_time DESC, e.event_id DESC"),
+    "all":       ("TRUE",                                             "e.start_time DESC, e.event_id DESC"),
+}
+
+
+def page_links(page, pages, around=2):
+    """Page numbers to show: first, last and `around` on each side of the current page; None = gap."""
+    shown = sorted({1, pages} | set(range(max(1, page - around), min(pages, page + around) + 1)))
+    links, previous = [], 0
+    for number in shown:
+        if number - previous > 1:
+            links.append(None)
+        links.append(number)
+        previous = number
+    return links
+
+
 @bp.route("/mine")
 @role_required("organizer")
 def mine():
-    """Q-12: own events with ticket types, tickets sold, revenue and 'can be deleted'; Q-13 warning."""
-    after_start = _parse_dt(request.args.get("after_start", ""))
-    after_id = _to_int(request.args.get("after_id"))
-    keyset, params = "", [session["user_id"]]
-    if after_start and after_id:
-        keyset = " AND (e.start_time, e.event_id) < (%s, %s)"
-        params.extend((after_start, after_id))
+    """Q-12: own events with ticket types, tickets sold, revenue and 'can be deleted', in tabs with
+    numbered pages and a title search; totals of the organizer; Q-13 warning."""
+    uid = session["user_id"]
+    tab = request.args.get("tab", "upcoming")
+    if tab not in MY_EVENT_TABS:
+        tab = "upcoming"
+    condition, order = MY_EVENT_TABS[tab]
+    title = request.args.get("q", "").strip()[:100]
+    search, search_params = "", ()
+    if title:
+        # LIKE with the wildcards of the user's text escaped, so "50%" means the characters 5, 0, %.
+        escaped = title.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        search, search_params = " AND e.title LIKE %s", ("%" + escaped + "%",)
+    counts = query("""SELECT COALESCE(SUM(status = 'published' AND start_time > NOW()), 0)  AS upcoming,
+                             COALESCE(SUM(status = 'published' AND start_time <= NOW()), 0) AS past,
+                             COALESCE(SUM(status = 'draft'), 0)                             AS drafts,
+                             COALESCE(SUM(status = 'cancelled'), 0)                         AS cancelled,
+                             COUNT(*)                                                       AS `all`
+                      FROM events e WHERE organizer_id = %s""" + search, (uid,) + search_params, one=True)
+    pages = max(1, -(-int(counts[tab]) // PAGE_SIZE))              # ceiling division
+    page = min(max(_to_int(request.args.get("page")) or 1, 1), pages)
+    # The list of one organizer is small (hundreds to a few thousand rows), so numbered pages with
+    # OFFSET are cheap here; the public search keeps keyset paging (Q-10).
     rows = query("""SELECT e.event_id, e.title, e.start_time, e.status,
                            COUNT(DISTINCT tt.ticket_type_id) AS type_count,
                            COUNT(o.order_id) AS tickets_sold,
                            COALESCE(SUM(CASE WHEN o.order_id IS NOT NULL THEN tt.price END), 0) AS revenue,
-                           (COUNT(t.ticket_id) = 0) AS deletable
+                           (COUNT(t.ticket_id) = 0) AS deletable,
+                           (SELECT COALESCE(SUM(q.quota), 0) FROM ticket_types q WHERE q.event_id = e.event_id) AS seats,
+                           (e.start_time > NOW()) AS upcoming
                     FROM events e
                     LEFT JOIN ticket_types tt ON tt.event_id = e.event_id
                     LEFT JOIN tickets t       ON t.ticket_type_id = tt.ticket_type_id
                     LEFT JOIN orders o        ON o.order_id = t.order_id AND o.status = 'paid'
-                    WHERE e.organizer_id = %s""" + keyset + """
+                    WHERE e.organizer_id = %s AND """ + condition + search + """
                     GROUP BY e.event_id, e.title, e.start_time, e.status
-                    ORDER BY e.start_time DESC, e.event_id DESC
-                    LIMIT %s""", tuple(params) + (PAGE_SIZE + 1,))
-    has_next = len(rows) > PAGE_SIZE
-    rows = rows[:PAGE_SIZE]
-    next_args = None
-    if has_next:
-        next_args = {"after_start": rows[-1]["start_time"].strftime(DATE_INPUT), "after_id": rows[-1]["event_id"]}
+                    ORDER BY """ + order + """
+                    LIMIT %s OFFSET %s""", (uid,) + search_params + (PAGE_SIZE, (page - 1) * PAGE_SIZE))
+    # Totals over all own events: paid tickets and revenue.
+    totals = query("""SELECT COUNT(o.order_id) AS sold,
+                             COALESCE(SUM(CASE WHEN o.order_id IS NOT NULL THEN tt.price END), 0) AS revenue
+                      FROM events e
+                      JOIN ticket_types tt ON tt.event_id = e.event_id
+                      JOIN tickets t       ON t.ticket_type_id = tt.ticket_type_id
+                      LEFT JOIN orders o   ON o.order_id = t.order_id AND o.status = 'paid'
+                      WHERE e.organizer_id = %s""", (uid,), one=True)
     # Q-13: own published events in the next 7 days without a paid ticket.
     no_sales = query("""SELECT e.event_id, e.title, e.start_time
                         FROM events e
@@ -366,14 +541,19 @@ def mine():
                                           JOIN tickets t ON t.ticket_type_id = tt.ticket_type_id
                                           JOIN orders  o ON o.order_id = t.order_id AND o.status = 'paid'
                                           WHERE tt.event_id = e.event_id)
-                        ORDER BY e.start_time""", (session["user_id"],))
-    return render_template("events/mine.html", rows=rows, no_sales=no_sales, next_args=next_args,
-                           is_later_page=bool(after_start and after_id))
+                        ORDER BY e.start_time""", (uid,))
+    return render_template("events/mine.html", rows=rows, no_sales=no_sales, tab=tab, counts=counts,
+                           page=page, pages=pages, page_links=page_links(page, pages), title=title,
+                           totals=totals)
 
 
 def _form_choices():
     categories = query("SELECT category_id, name FROM event_categories WHERE is_active = TRUE ORDER BY name")
-    venues = query("SELECT venue_id, name, city FROM venues WHERE is_active = TRUE ORDER BY city, name")
+    venues = query("""SELECT v.venue_id, v.name, v.city,
+                             (SELECT vc.capacity FROM venue_capacities vc
+                              WHERE vc.venue_id = v.venue_id AND vc.valid_from <= NOW()
+                              ORDER BY vc.valid_from DESC LIMIT 1) AS capacity
+                      FROM venues v WHERE v.is_active = TRUE ORDER BY v.city, v.name""")
     return categories, venues
 
 
@@ -423,6 +603,14 @@ def create():
     """FR-09: create an event as a draft."""
     categories, venues = _form_choices()
     form = {"title": "", "description": "", "category_id": "", "venue_id": "", "start_time": "", "end_time": ""}
+    copied = None
+    if request.method == "GET" and _to_int(request.args.get("copy")):
+        # "Duplicate": start a new draft with the text, category and venue of an own event (not its dates).
+        copied = query("SELECT * FROM events WHERE event_id = %s AND organizer_id = %s",
+                       (_to_int(request.args.get("copy")), session["user_id"]), one=True)
+        if copied:
+            form.update(title=copied["title"], description=copied["description"] or "",
+                        category_id=str(copied["category_id"]), venue_id=str(copied["venue_id"]))
     errors = {}
     if request.method == "POST":
         form, values, errors = _read_event_form()
@@ -446,7 +634,7 @@ def create():
                 flash("Draft created. Add at least one ticket type, then publish it.", "success")
                 return redirect(url_for("events.ticket_types", event_id=new_id))
     return render_template("events/form.html", form=form, errors=errors, event=None, locked_schedule=False,
-                           categories=categories, venues=venues), (400 if errors else 200)
+                           categories=categories, venues=venues, copied=copied), (400 if errors else 200)
 
 
 @bp.route("/<int:event_id>/edit", methods=["GET", "POST"])
