@@ -1,10 +1,26 @@
 {% extends "base.html" %}
+{% from "events/_ui.html" import assets, money, seatbar, pager %}
 {% block title %}My events{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-  <h1 class="h3 mb-0">My events</h1>
-  <a class="btn btn-primary" href="{{ url_for('events.create') }}">New event</a>
+{{ assets() }}
+<div class="ev-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
+  <div>
+    <h1 class="h3">My events</h1>
+    <div class="text-body-secondary">Create, publish and follow the sales of your events.</div>
+  </div>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{{ url_for('tickets.checkin_events') }}">Check-in</a>
+    <a class="btn btn-primary" href="{{ url_for('events.create') }}">New event</a>
+  </div>
 </div>
+
+<div class="row row-cols-2 row-cols-md-4 g-3 mb-4">
+  <div class="col"><div class="ev-stat"><div class="ev-stat-label">Upcoming</div><div class="ev-stat-value">{{ '{:,}'.format(counts.upcoming) }}</div></div></div>
+  <div class="col"><div class="ev-stat"><div class="ev-stat-label">Drafts</div><div class="ev-stat-value">{{ '{:,}'.format(counts.drafts) }}</div></div></div>
+  <div class="col"><div class="ev-stat"><div class="ev-stat-label">Tickets sold</div><div class="ev-stat-value">{{ '{:,}'.format(totals.sold) }}</div></div></div>
+  <div class="col"><div class="ev-stat"><div class="ev-stat-label">Revenue</div><div class="ev-stat-value">₺{{ '{:,.0f}'.format(totals.revenue) }}</div></div></div>
+</div>
+{% if title %}<p class="small text-body-secondary mt-n2">The counts in the tabs below match “{{ title }}”.</p>{% endif %}
 
 {% if no_sales %}
   <div class="alert alert-warning">
@@ -13,33 +29,79 @@
   </div>
 {% endif %}
 
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+  {% set tab_names = [('upcoming', 'Upcoming'), ('past', 'Past'), ('drafts', 'Drafts'), ('cancelled', 'Cancelled'), ('all', 'All')] %}
+  <ul class="nav nav-pills flex-wrap gap-1">
+    {% for key, label in tab_names %}
+      <li class="nav-item">
+        <a class="nav-link py-1 px-3{{ ' active' if key == tab }}"{% if key == tab %} aria-current="page"{% endif %}
+           href="{{ url_for('events.mine', tab=key, q=title or None) }}">{{ label }}
+          <span class="badge rounded-pill {{ 'text-bg-light' if key == tab else 'text-bg-secondary' }}">{{ '{:,}'.format(counts[key]) }}</span></a>
+      </li>
+    {% endfor %}
+  </ul>
+  <form method="get" action="{{ url_for('events.mine') }}" class="d-flex gap-2" role="search">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    <input name="q" class="form-control form-control-sm" value="{{ title }}" maxlength="100" placeholder="Search titles" aria-label="Search your events by title">
+    <button class="btn btn-sm btn-outline-primary">Search</button>
+    {% if title %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('events.mine', tab=tab) }}">Clear</a>{% endif %}
+  </form>
+</div>
+
 {% if rows %}
   <div class="table-responsive">
-    <table class="table align-middle">
-      <thead><tr><th>Event</th><th>Starts</th><th>Status</th><th class="text-end">Types</th><th class="text-end">Sold</th><th class="text-end">Revenue</th><th></th></tr></thead>
+    <table class="table ev-table">
+      <thead><tr><th>Event</th><th>Starts</th><th>Status</th><th class="text-end">Types</th><th>Sold</th><th class="text-end">Revenue</th><th></th></tr></thead>
       <tbody>
         {% for e in rows %}
           <tr>
-            <td><a href="{{ url_for('events.detail', event_id=e.event_id) }}">{{ e.title }}</a></td>
-            <td class="text-nowrap">{{ e.start_time.strftime('%d %b %Y, %H:%M') }}</td>
-            <td><span class="badge text-bg-{{ {'published': 'success', 'draft': 'warning', 'cancelled': 'secondary'}[e.status] }}">{{ e.status|capitalize }}</span></td>
+            <td class="min-w-0"><a href="{{ url_for('events.detail', event_id=e.event_id) }}" class="fw-semibold text-decoration-none">{{ e.title }}</a></td>
+            <td class="text-nowrap small">{{ e.start_time.strftime('%d %b %Y, %H:%M') }}</td>
+            <td><span class="badge text-bg-{{ {'published': 'success', 'draft': 'warning', 'cancelled': 'secondary'}[e.status] }}">{{ e.status|capitalize }}</span>
+              {% if e.status == 'published' and not e.upcoming %}<span class="badge text-bg-light border">past</span>{% endif %}</td>
             <td class="text-end">{{ e.type_count }}</td>
-            <td class="text-end">{{ e.tickets_sold }}</td>
-            <td class="text-end">₺{{ '%.2f'|format(e.revenue) }}</td>
+            <td style="min-width: 8rem">
+              <div class="small">{{ e.tickets_sold }}{% if e.seats %} / {{ e.seats }}{% endif %}</div>
+              {% if e.seats %}{{ seatbar(e.seats - e.tickets_sold, e.seats) }}{% endif %}
+            </td>
+            <td class="text-end text-nowrap">{{ money(e.revenue) if e.revenue else '₺0.00' }}</td>
             <td class="text-end text-nowrap">
-              {% if e.status != 'cancelled' %}<a class="btn btn-sm btn-outline-secondary" href="{{ url_for('events.ticket_types', event_id=e.event_id) }}">Ticket types</a>{% endif %}
-              {% if e.deletable %}<span class="small text-body-secondary ms-1" title="No ticket sold yet">deletable</span>{% endif %}
+              <div class="btn-group btn-group-sm">
+                <a class="btn btn-outline-secondary" href="{{ url_for('events.detail', event_id=e.event_id) }}">View</a>
+                <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false">
+                  <span class="visually-hidden">More actions</span></button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                  {% if e.status != 'cancelled' %}
+                    <li><a class="dropdown-item" href="{{ url_for('events.edit', event_id=e.event_id) }}">Edit</a></li>
+                    <li><a class="dropdown-item" href="{{ url_for('events.ticket_types', event_id=e.event_id) }}">Ticket types</a></li>
+                  {% endif %}
+                  <li><a class="dropdown-item" href="{{ url_for('events.create', copy=e.event_id) }}">Duplicate as new draft</a></li>
+                  {% if e.status == 'published' %}<li><a class="dropdown-item" href="{{ url_for('tickets.checkin', event_id=e.event_id) }}">Check-in and attendees</a></li>{% endif %}
+                </ul>
+              </div>
+              {% if e.deletable %}<div class="small text-body-secondary" title="No ticket sold yet, so it can still be deleted">deletable</div>{% endif %}
             </td>
           </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="small text-body-secondary">Page {{ page }} of {{ pages }} · {{ '{:,}'.format(counts[tab]) }} event{{ '' if counts[tab] == 1 else 's' }}</span>
+    {{ pager(page_links, page, pages, 'events.mine', tab=tab, q=title or None) }}
+  </div>
 {% else %}
-  <p class="text-body-secondary">You have no events yet.</p>
+  <div class="text-center py-5 border rounded-3 bg-body-tertiary">
+    {% if title %}
+      <div class="h5">No events match “{{ title }}” here.</div>
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('events.mine', tab=tab) }}">Clear the search</a>
+    {% elif counts['all'] == 0 %}
+      <div class="h5">You have no events yet.</div>
+      <a class="btn btn-primary" href="{{ url_for('events.create') }}">Create your first event</a>
+    {% else %}
+      <div class="h5">Nothing in this tab.</div>
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('events.mine', tab='all') }}">Show all events</a>
+    {% endif %}
+  </div>
 {% endif %}
-<div class="d-flex gap-2">
-  {% if is_later_page %}<a class="btn btn-outline-secondary" href="{{ url_for('events.mine') }}">First page</a>{% endif %}
-  {% if next_args %}<a class="btn btn-outline-primary" href="{{ url_for('events.mine', **next_args) }}">Older events</a>{% endif %}
-</div>
 {% endblock %}
