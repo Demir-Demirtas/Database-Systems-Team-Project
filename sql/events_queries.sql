@@ -137,8 +137,6 @@ WHERE organizer_id = @organizer;
 
 -- Q-13: organizer's published events in the next 7 days without a paid ticket (FR-20)
 -- Nested NOT EXISTS subquery.
--- The result depends on NOW(); organizer 4 has such events on the demo days, organizer 3 may not.
-SET @organizer = 4;
 SELECT e.event_id, e.title, e.start_time
 FROM events e
 WHERE e.organizer_id = @organizer AND e.status = 'published'
