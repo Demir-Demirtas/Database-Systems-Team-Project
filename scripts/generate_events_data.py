@@ -11,7 +11,11 @@ demo database, after sql/data.sql and sql/generated_venues_data.sql (it uses ven
 
 Venues, their capacities and the categories are read from those two SQL files, so the output always
 matches them. Rules kept for every row (the same ones the application enforces):
-- organizers 3, 4, 9, 10 (the approved organizers of the seed); created_at after their accounts
+- every event belongs to an approved organizer whose account is active and not deleted, approved at
+  least a day before the event's created_at (sql/data.sql and sql/generated_users_data.sql); the demo
+  organizers 3, 4, 9, 10 get a larger share, the others an uneven one (a few busy, many small)
+- an organizer never gets an event they bought tickets for in sql/generated_orders_data.sql (when that
+  file exists), so the orders file stays valid and its generator gives the same file again
 - only active venues and categories; the total quota fits the venue capacity on the event date
 - created_at <= sales_start < sales_end <= start_time < end_time; created_at never in the future
 - drafts are always upcoming; cancelled events have cancelled_at between created_at and the start
@@ -29,7 +33,9 @@ SEED = 3022026
 ROOT = Path(__file__).resolve().parents[1]
 FIRST_EVENT_ID = 31            # 1-30 are in sql/data.sql
 FIRST_TYPE_ID = 61             # 1-60 are in sql/data.sql
-ORGANIZERS = (3, 4, 9, 10)
+ORGANIZERS = (3, 4, 9, 10)     # the demo organizers of sql/data.sql
+ORGANIZER_SEED = SEED + 1      # a second generator, so choosing organizers changes no other value
+DEMO_WEIGHT = 3.0              # share of a demo organizer, against about 1.4 on average for the others
 EARLIEST_CREATED = datetime(2026, 10, 1, 9, 0)     # after every organizer account (latest: 2026-09-26)
 GENERATED_AT = datetime(2026, 12, 9, 18, 0)       # created_at / cancelled_at are never later than this
 PAST_FROM, PAST_TO = datetime(2026, 10, 20), datetime(2026, 12, 6)
@@ -130,6 +136,7 @@ def make_title(rng, category, city):
 def generate(count, rng):
     venues, capacities, categories = load_parents()
     venue_ids = [v for v, info in sorted(venues.items()) if info["active"] and v in capacities]
+    type_events = {}
     category_ids = [c for c, info in sorted(categories.items()) if info["active"]]
     events, types = [], []
     type_id = FIRST_TYPE_ID
@@ -165,8 +172,10 @@ def generate(count, rng):
         city = venues[venue_id]["city"]
         title = make_title(rng, category, city)
         description = " ".join(rng.sample(SENTENCES, 2))
-        events.append(f"({event_id}, {rng.choice(ORGANIZERS)}, {venue_id}, {category_id}, {q(title)}, {q(description)}, "
-                      f"{dt(start)}, {dt(end)}, '{status}', {dt(created)}, {cancelled})")
+        rng.choice(ORGANIZERS)      # kept so that every later random value stays as it was; see assign_organizers()
+        events.append((event_id, created,
+                       f"({event_id}, @ORG@, {venue_id}, {category_id}, {q(title)}, {q(description)}, "
+                       f"{dt(start)}, {dt(end)}, '{status}', {dt(created)}, {cancelled})"))
 
         if status == "draft" and rng.random() < 0.3:
             continue                                       # some drafts have no ticket type yet
@@ -187,8 +196,52 @@ def generate(count, rng):
                 sales_end = max(sales_start + timedelta(hours=1), start - timedelta(days=7))
                 sales_end = min(sales_end, start)
             types.append(f"({type_id}, {event_id}, {q(name)}, {price:.2f}, {quota}, {dt(sales_start)}, {dt(sales_end)})")
+            type_events[type_id] = event_id
             type_id += 1
-    return events, types
+    return events, types, type_events
+
+
+def load_organizers():
+    """Approved organizers with an active, not deleted account: user_id -> approved_at."""
+    files = [ROOT / "sql" / "data.sql", ROOT / "sql" / "generated_users_data.sql"]
+    active = set()
+    approved = {}
+    for f in files:
+        if not f.exists():
+            continue
+        # user_id, email, password_hash, full_name, role, is_active, created_at, deleted_at
+        for r in read_sql_rows(f, "users"):
+            if unquote(r[4]) == "organizer" and r[5].upper() == "TRUE" and r[7].upper() == "NULL":
+                active.add(int(r[0]))
+        # user_id, organization_name, description, website, contact_phone, status, approved_at, revoked_at
+        for r in read_sql_rows(f, "organizer_profiles"):
+            if unquote(r[5]) == "approved":
+                approved[int(r[0])] = datetime.strptime(unquote(r[6]), "%Y-%m-%d %H:%M:%S")
+    return {u: when for u, when in approved.items() if u in active}
+
+
+def load_buyers(type_events):
+    """(user_id, event_id) pairs of everyone who has an order for a generated event."""
+    path = ROOT / "sql" / "generated_orders_data.sql"
+    if not path.exists():
+        return set()
+    order_user = {int(r[0]): int(r[1]) for r in read_sql_rows(path, "orders")}   # order_id, user_id, ...
+    return {(order_user[int(r[1])], type_events[int(r[2])])                         # ticket_id, order_id, type_id
+            for r in read_sql_rows(path, "tickets") if int(r[2]) in type_events}
+
+
+def assign_organizers(events, type_events, rng):
+    """Choose the organizer of every event among those approved a day before it was created."""
+    organizers = load_organizers()
+    buyers = load_buyers(type_events)
+    ids = sorted(organizers)
+    weight = {o: DEMO_WEIGHT if o in ORGANIZERS else rng.lognormvariate(0, 0.8) for o in ids}
+    rows = []
+    for event_id, created, row in events:
+        eligible = [o for o in ids if organizers[o] + timedelta(days=1) <= created and (o, event_id) not in buyers]
+        organizer = rng.choices(eligible, [weight[o] for o in eligible])[0]
+        rows.append(row.replace("@ORG@", str(organizer), 1))
+    return rows
 
 
 def chunks(rows, size=500):
@@ -201,7 +254,8 @@ def main():
     parser.add_argument("--events", type=int, default=5000, help="number of events to generate (default 5000)")
     parser.add_argument("--output", default=str(ROOT / "sql" / "generated_events_data.sql"))
     args = parser.parse_args()
-    events, types = generate(args.events, random.Random(SEED))
+    events, types, type_events = generate(args.events, random.Random(SEED))
+    events = assign_organizers(events, type_events, random.Random(ORGANIZER_SEED))
     lines = ["-- M3 bulk events and ticket types, generated by scripts/generate_events_data.py (seed %d)." % SEED,
              "-- Load only into a demo database, after sql/data.sql and sql/generated_venues_data.sql.",
              "-- Event IDs %d-%d, ticket type IDs %d-%d. Do not load twice." % (
