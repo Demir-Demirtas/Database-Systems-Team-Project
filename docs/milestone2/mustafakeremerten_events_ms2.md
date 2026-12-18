@@ -33,56 +33,9 @@ I considered a separate entity for the event status and one for the attendance o
 
 ### ER diagram
 
-The diagram shows my entities and the entities they connect to.
+The diagram uses Chen notation and shows my two entities with all their attributes, and the entities of other modules they connect to (grey, key only). Double lines mark total participation: every event has exactly one organizer, venue and category, every ticket type belongs to one event, and every ticket to one ticket type. An event may still have no ticket type while it is a draft, so that side is partial. `schedule` and `sales_period` are composite attributes, and `remaining_seats` is derived (quota minus tickets in paid orders), so it is not stored.
 
-```mermaid
-erDiagram
-    ORGANIZER_PROFILES ||--o{ EVENTS : organizes
-    VENUES ||--o{ EVENTS : hosts
-    EVENT_CATEGORIES ||--o{ EVENTS : classifies
-    EVENTS ||--o{ TICKET_TYPES : offers
-    TICKET_TYPES ||--o{ TICKETS : "issued as"
-
-    ORGANIZER_PROFILES {
-        int user_id PK
-        varchar organization_name
-    }
-    VENUES {
-        int venue_id PK
-        varchar city
-        int capacity
-    }
-    EVENT_CATEGORIES {
-        int category_id PK
-        varchar name
-    }
-    EVENTS {
-        int event_id PK
-        int organizer_id FK
-        int venue_id FK
-        int category_id FK
-        varchar title
-        text description
-        datetime start_time
-        datetime end_time
-        varchar status
-        datetime created_at
-        datetime cancelled_at
-    }
-    TICKET_TYPES {
-        int ticket_type_id PK
-        int event_id FK
-        varchar name
-        decimal price
-        int quota
-        datetime sales_start
-        datetime sales_end
-    }
-    TICKETS {
-        int ticket_id PK
-        int ticket_type_id FK
-    }
-```
+![ER diagram of the events module (Chen notation)](events_chen_er.png)
 
 ### Relationships
 
