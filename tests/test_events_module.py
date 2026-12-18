@@ -104,8 +104,8 @@ class EventsModule(unittest.TestCase):
         page = client.get("/events/", query_string={"category": 1, "city": "İstanbul", "max_price": "300"})
         self.assertEqual(page.status_code, 200)
         self.assertIn("Winter Rock Night", page.get_data(as_text=True))
-        later = client.get("/events/", query_string={"after_start": "2027-01-01T00:00", "after_id": 1})
-        self.assertNotIn("Winter Rock Night", later.get_data(as_text=True))       # 12 Dec 2026 is before
+        later = client.get("/events/", query_string={"after_start": "2028-01-01T00:00", "after_id": 1})
+        self.assertNotIn("Winter Rock Night", later.get_data(as_text=True))       # 11 Dec 2027 is before
 
     def test_event_page_visibility(self):
         anonymous = self.app.test_client()
