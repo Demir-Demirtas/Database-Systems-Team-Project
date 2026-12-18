@@ -1,27 +1,57 @@
 {% extends "base.html" %}
+{% from "events/_ui.html" import assets, money, seatbar %}
 {% block title %}Ticket types{% endblock %}
 {% block content %}
-<h1 class="h3 mb-1">Ticket types</h1>
-<p class="text-body-secondary mb-3">
-  <a href="{{ url_for('events.detail', event_id=event.event_id) }}">{{ event.title }}</a>
-  · {{ event.start_time.strftime('%d %b %Y, %H:%M') }} · {{ event.status|capitalize }}
-</p>
-<p class="small">
-  Seats in ticket types: <strong>{{ '{:,}'.format(total_quota) }}</strong>
-  {% if capacity %} of <strong>{{ '{:,}'.format(capacity) }}</strong> (venue capacity on the event date){% else %}<span class="text-danger">· no venue capacity defined for the event date</span>{% endif %}
-</p>
+{{ assets() }}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb small">
+    <li class="breadcrumb-item"><a href="{{ url_for('events.mine') }}">My events</a></li>
+    <li class="breadcrumb-item"><a href="{{ url_for('events.detail', event_id=event.event_id) }}">{{ event.title }}</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Ticket types</li>
+  </ol>
+</nav>
+
+<div class="ev-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
+  <div class="min-w-0">
+    <h1 class="h3">Ticket types</h1>
+    <div class="text-body-secondary">{{ event.title }} · {{ event.start_time.strftime('%d %b %Y, %H:%M') }}
+      <span class="badge text-bg-{{ {'published': 'success', 'draft': 'warning', 'cancelled': 'secondary'}[event.status] }}">{{ event.status|capitalize }}</span></div>
+  </div>
+  {% if event.status == 'draft' and types %}
+    <form method="post" action="{{ url_for('events.publish', event_id=event.event_id) }}">
+      <input type="hidden" name="csrf_token" value="{{ events_csrf_token() }}">
+      <button class="btn btn-primary">Publish the event</button>
+    </form>
+  {% endif %}
+</div>
+
+{# ---------------------------------------------------------------- capacity meter #}
+{% set free_seats = (capacity - total_quota) if capacity else none %}
+<div class="card ev-panel mb-4">
+  <div class="card-body">
+    {% if capacity %}
+      <div class="d-flex flex-wrap justify-content-between gap-2 mb-2">
+        <span>Seats in ticket types: <strong>{{ '{:,}'.format(total_quota) }}</strong> of <strong>{{ '{:,}'.format(capacity) }}</strong></span>
+        <span class="{{ 'text-danger' if free_seats <= 0 else 'text-body-secondary' }}">{{ '{:,}'.format(free_seats if free_seats > 0 else 0) }} seats left to assign</span>
+      </div>
+      {{ seatbar(free_seats, capacity) }}
+      <div class="form-text">Venue capacity on the event date. The total of all ticket types can never be higher.</div>
+    {% else %}
+      <span class="text-danger">No venue capacity defined for the event date, so ticket types cannot be added.</span>
+    {% endif %}
+  </div>
+</div>
 
 {% if types %}
   <div class="table-responsive">
-    <table class="table align-middle">
-      <thead><tr><th>Name</th><th class="text-end">Price</th><th class="text-end">Quota</th><th class="text-end">Sold</th><th>Sales period</th><th></th></tr></thead>
+    <table class="table ev-table">
+      <thead><tr><th>Name</th><th class="text-end">Price</th><th>Sold</th><th>Sales period</th><th></th></tr></thead>
       <tbody>
         {% for t in types %}
           <tr>
-            <td>{{ t.name }}</td>
-            <td class="text-end">₺{{ '%.2f'|format(t.price) }}</td>
-            <td class="text-end">{{ t.quota }}</td>
-            <td class="text-end">{{ t.tickets_paid }}</td>
+            <td class="fw-semibold">{{ t.name }}</td>
+            <td class="text-end ev-price">{{ money(t.price) }}</td>
+            <td style="min-width: 8rem"><div class="small">{{ t.tickets_paid }} / {{ t.quota }}</div>{{ seatbar(t.quota - t.tickets_paid, t.quota) }}</td>
             <td class="small">{{ t.sales_start.strftime('%d %b %Y %H:%M') }} – {{ t.sales_end.strftime('%d %b %Y %H:%M') }}</td>
             <td class="text-end text-nowrap">
               {% if t.tickets_any == 0 and event.status != 'cancelled' %}
@@ -31,7 +61,7 @@
                   <input type="hidden" name="csrf_token" value="{{ events_csrf_token() }}">
                   <button class="btn btn-sm btn-outline-danger">Remove</button>
                 </form>
-              {% else %}<span class="small text-body-secondary">{{ 'locked: tickets exist' if t.tickets_any else '' }}</span>{% endif %}
+              {% elif t.tickets_any %}<span class="badge text-bg-light border" title="Tickets of this type exist, so it can no longer change">locked: tickets exist</span>{% endif %}
             </td>
           </tr>
         {% endfor %}
@@ -39,12 +69,12 @@
     </table>
   </div>
 {% else %}
-  <p class="text-body-secondary">No ticket types yet. An event needs at least one before it can be published.</p>
+  <div class="alert alert-secondary">No ticket types yet. An event needs at least one before it can be published.</div>
 {% endif %}
 
 {% if event.status != 'cancelled' %}
   <h2 class="h5 mt-4">Add a ticket type</h2>
   {% include "events/_ticket_type_fields.html" %}
 {% endif %}
-<a class="btn btn-link px-0 mt-2" href="{{ url_for('events.detail', event_id=event.event_id) }}">Back to the event</a>
+<a class="btn btn-link px-0 mt-3" href="{{ url_for('events.detail', event_id=event.event_id) }}">← Back to the event</a>
 {% endblock %}
