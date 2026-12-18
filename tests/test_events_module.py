@@ -284,6 +284,74 @@ class EventsModule(unittest.TestCase):
                            WHERE tt.event_id = 10 AND o.status = 'paid'""", one=True)["n"]
         self.assertGreater(paid, 0)
 
+    # -- page overhaul: sorting, quick filters, tabs, calendar, duplicate -------------------
+    def test_sorts_page_through_every_event_once(self):
+        """Each sort keeps a keyset cursor of its own ORDER BY: following "Next page" lists
+        every matching event exactly once, in the promised order."""
+        client = self.app.test_client()
+        expected = self.sql("""SELECT COUNT(*) AS n FROM events e
+                               JOIN venues v ON v.venue_id = e.venue_id
+                               JOIN organizer_profiles op ON op.user_id = e.organizer_id AND op.status = 'approved'
+                               JOIN users u ON u.user_id = op.user_id AND u.is_active = TRUE
+                               WHERE e.status = 'published' AND e.start_time >= NOW() AND v.city = %s""",
+                            ("İstanbul",), one=True)["n"]
+        for sort in ("date", "price", "newest"):
+            with self.subTest(sort=sort):
+                seen = []
+                page = client.get("/events/", query_string={"city": "İstanbul", "sort": sort})
+                for _ in range(200):
+                    self.assertEqual(page.status_code, 200)
+                    html = page.get_data(as_text=True)
+                    seen += [int(i) for i in re.findall(r'class="ev-card" href="/events/(\d+)"', html)]
+                    nxt = re.search(r'href="(/events/\?[^"]*pg=[^"]*)">Next page', html)
+                    if not nxt:
+                        break
+                    page = client.get(nxt.group(1).replace("&amp;", "&"))
+                self.assertEqual(len(seen), len(set(seen)))
+                self.assertEqual(len(seen), expected)
+        self.assertEqual(client.get("/events/?sort=DROP%20TABLE").status_code, 200)   # unknown sort = default
+
+    def test_on_sale_filter_and_result_count(self):
+        client = self.app.test_client()
+        page = client.get("/events/", query_string={"on_sale": "1"}).get_data(as_text=True)
+        self.assertIn("event", page)
+        self.assertNotIn("Sales closed", page)
+        self.assertNotIn("Sales open ", page)
+        self.assertIn("found", page)
+
+    def test_calendar_download(self):
+        client = self.app.test_client()
+        ics = client.get("/events/1/calendar.ics")
+        self.assertEqual(ics.status_code, 200)
+        self.assertTrue(ics.mimetype.startswith("text/calendar"))
+        body = ics.get_data(as_text=True)
+        self.assertIn("BEGIN:VEVENT", body)
+        self.assertIn("SUMMARY:", body)
+        draft = self.sql("SELECT event_id FROM events WHERE status <> 'published' LIMIT 1", one=True)
+        if draft:
+            self.assertEqual(client.get(f"/events/{draft['event_id']}/calendar.ics").status_code, 404)
+
+    def test_my_events_tabs_search_and_pages(self):
+        client = self.login(ORGANIZER)
+        for tab in ("upcoming", "past", "drafts", "cancelled", "all", "nonsense"):
+            with self.subTest(tab=tab):
+                self.assertEqual(client.get("/events/mine", query_string={"tab": tab, "page": "999"}).status_code, 200)
+        own = self.sql("SELECT title FROM events WHERE organizer_id = 3 ORDER BY event_id LIMIT 1", one=True)["title"]
+        page = client.get("/events/mine", query_string={"tab": "all", "q": own}).get_data(as_text=True)
+        self.assertIn(own, page)
+        self.assertEqual(client.get("/events/mine", query_string={"q": "100%_\\"}).status_code, 200)
+
+    def test_duplicate_prefills_only_own_events(self):
+        client = self.login(ORGANIZER)
+        own = self.sql("SELECT event_id, title FROM events WHERE organizer_id = 3 LIMIT 1", one=True)
+        page = client.get("/events/new", query_string={"copy": own["event_id"]}).get_data(as_text=True)
+        self.assertIn("Copied from", page)
+        other = self.sql("SELECT event_id, title FROM events WHERE organizer_id <> 3 LIMIT 1", one=True)
+        page = client.get("/events/new", query_string={"copy": other["event_id"]}).get_data(as_text=True)
+        self.assertNotIn("Copied from", page)
+        self.assertEqual(self.sql("SELECT COUNT(*) AS n FROM events WHERE title = %s AND organizer_id = 3",
+                                  (other["title"],), one=True)["n"] if other["title"] != own["title"] else 0, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
