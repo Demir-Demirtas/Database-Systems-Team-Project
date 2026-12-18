@@ -1,0 +1,41 @@
+{# Shared pieces of the events pages (owner: Mustafa Kerem Erten). #}
+
+{% macro assets() -%}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/events.css') }}">
+  <script src="{{ url_for('static', filename='js/events.js') }}" defer></script>
+{%- endmacro %}
+
+{% macro date_block(dt, large=false) -%}
+  <div class="ev-date{{ ' ev-date-lg' if large }}" aria-hidden="true">
+    <span class="ev-month">{{ dt.strftime('%b') }}</span>
+    <span class="ev-day">{{ dt.day }}</span>
+    <span class="ev-weekday">{{ dt.strftime('%a') }}</span>
+  </div>
+{%- endmacro %}
+
+{% macro money(value) -%}
+  {%- if value == 0 -%}Free{%- else -%}₺{{ '{:,.2f}'.format(value) }}{%- endif -%}
+{%- endmacro %}
+
+{% macro seatbar(left, quota) -%}
+  {% set used = quota - (left if left > 0 else 0) %}
+  {% set share = (used * 100 / quota) if quota else 0 %}
+  <div class="ev-seatbar{{ ' ev-full' if left <= 0 else (' ev-low' if quota and left * 10 <= quota) }}"
+       role="progressbar" aria-valuenow="{{ used }}" aria-valuemin="0" aria-valuemax="{{ quota }}"
+       aria-label="{{ used }} of {{ quota }} seats taken"><span style="width: {{ '%.1f'|format(share) }}%"></span></div>
+{%- endmacro %}
+
+{% macro pager(links, page, pages, endpoint) -%}
+  {% if pages > 1 %}
+    <nav aria-label="Pages">
+      <ul class="pagination pagination-sm flex-wrap mb-0">
+        <li class="page-item{{ ' disabled' if page <= 1 }}"><a class="page-link" href="{{ url_for(endpoint, page=page - 1, **kwargs) }}">Previous</a></li>
+        {% for n in links %}
+          {% if n is none %}<li class="page-item disabled"><span class="page-link">…</span></li>
+          {% else %}<li class="page-item{{ ' active' if n == page }}"><a class="page-link" href="{{ url_for(endpoint, page=n, **kwargs) }}"{% if n == page %} aria-current="page"{% endif %}>{{ n }}</a></li>{% endif %}
+        {% endfor %}
+        <li class="page-item{{ ' disabled' if page >= pages }}"><a class="page-link" href="{{ url_for(endpoint, page=page + 1, **kwargs) }}">Next</a></li>
+      </ul>
+    </nav>
+  {% endif %}
+{%- endmacro %}
