@@ -763,6 +763,51 @@ def test_cancellation_rates_for_organizer(app):
     assert "Cancellations" in page and "10.0 %" in page and "₺300.00" in page
 
 
+def test_sold_out_types_for_organizer(app):
+    """Q-T4 on the organizer's page: only their own, upcoming, published events with no seat left."""
+    def event(title, organizer, start, status="published", sold=2, order_status="paid"):
+        q(f"""INSERT INTO events (organizer_id, venue_id, category_id, title, start_time, end_time,
+                                  status, created_at, cancelled_at)
+              VALUES (%s, 2, 1, %s, NOW() + INTERVAL {start}, NOW() + INTERVAL {start} + INTERVAL 1 HOUR,
+                      %s, NOW() - INTERVAL 20 DAY, IF(%s = 'cancelled', NOW(), NULL))""",
+          (organizer, title, status, status))
+        event_id = one("SELECT MAX(event_id) FROM events")
+        q("""INSERT INTO ticket_types (event_id, name, price, quota, sales_start, sales_end)
+             SELECT event_id, 'Balcony', 40, 2, created_at, start_time FROM events WHERE event_id = %s""", (event_id,))
+        type_id = one("SELECT MAX(ticket_type_id) FROM ticket_types")
+        q("""INSERT INTO orders (user_id, payment_method, status, created_at, cancelled_at)
+             VALUES (2, 'credit_card', %s, NOW() - INTERVAL 15 DAY, IF(%s = 'cancelled', NOW(), NULL))""",
+          (order_status, order_status))
+        order_id = one("SELECT MAX(order_id) FROM orders")
+        for i in range(sold):
+            code = "SLD" + "".join(chr(ord("A") + int(d)) for d in f"{type_id:08d}") + "AB"[i]
+            q("INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s)",
+              (order_id, type_id, code))
+        return event_id
+
+    listed = event("Full house", 9, "20 DAY")
+    event("One seat left", 9, "20 DAY", sold=1)
+    event("Seats given back", 9, "20 DAY", order_status="cancelled")
+    event("Already held", 9, "-5 DAY")
+    event("Called off", 9, "20 DAY", status="cancelled")
+    event("Full but not mine", 10, "20 DAY")
+
+    def section(uid, path="/tickets/checkin"):
+        html = login(app, uid).get(path).get_data(as_text=True)
+        found = re.search(r'<section id="sold-out">(.*?)</section>', html, re.S)
+        return found.group(1) if found else ""
+
+    own = section(9)
+    assert "Full house" in own and "Balcony" in own
+    assert f'href="/events/{listed}/ticket-types"' in own, "link to add another ticket type"
+    for title in ("One seat left", "Seats given back", "Already held", "Called off", "Full but not mine"):
+        assert title not in own, title
+    assert "Full but not mine" in section(10) and "Full house" not in section(10)
+    assert section(9, "/tickets/checkin?page=2") == "", "only on the first page"
+    assert section(4) == "", "no box when nothing is sold out"
+
+
+# ================================================================ 5. simultaneous requests
 def _together(jobs):
     """Run the jobs at the same moment in threads; return their results."""
     barrier, results = threading.Barrier(len(jobs)), [None] * len(jobs)
