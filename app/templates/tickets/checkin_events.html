@@ -23,6 +23,29 @@
   <div class="alert alert-light border">You have no published events yet.</div>
 {% endif %}
 
+{% if sold_out %}
+  <section id="sold-out">
+    <h2 class="h5 mt-4">Sold-out ticket types</h2>
+    <p class="small text-body-secondary">Upcoming events only. If the venue still has room, you can open more seats with another ticket type.</p>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle">
+        <thead><tr><th>Event</th><th>Ticket type</th><th class="text-end">Seats sold</th><th><span class="visually-hidden">Action</span></th></tr></thead>
+        <tbody>
+          {% for s in sold_out %}
+            <tr>
+              <td>{{ s.title }}
+                  <div class="small text-body-secondary">{{ s.start_time|tickets_dt }}</div></td>
+              <td>{{ s.ticket_type }}</td>
+              <td class="text-end">{{ '{:,}'.format(s.quota) }}</td>
+              <td class="text-end"><a class="btn btn-sm btn-outline-primary" href="{{ url_for('events.ticket_types', event_id=s.event_id) }}">Add ticket type</a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+
 {% if cancellations %}
   <h2 class="h5 mt-4">Cancellations</h2>
   <p class="small text-body-secondary">Orders cancelled by buyers, or because the event was cancelled. Refunds are the ticket prices of those orders.</p>
