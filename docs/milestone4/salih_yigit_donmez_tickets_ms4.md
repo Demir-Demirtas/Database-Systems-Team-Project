@@ -328,3 +328,137 @@ DELETE FROM orders WHERE order_id = 41;
 ERROR 1451 (23000): Cannot delete or update a parent row: a foreign key constraint fails
 (... FOREIGN KEY (`order_id`) REFERENCES `orders` (`order_id`) ON DELETE RESTRICT)
 ```
+
+### 4.3 Complex SQL queries
+
+| Query ID / purpose | Related FR ID | Tables / SQL techniques | Responsible member |
+|---|---|---|---|
+| Q-16: cancellation rate and refunded amount per event | FR-15, FR-20 | events, ticket_types, tickets, orders / LEFT JOIN, `COUNT(DISTINCT CASE …)`, NULLIF, COALESCE, GROUP BY | Salih Yiğit Dönmez |
+| Q-17: a user's orders, upcoming and past, with the total | FR-14 | orders, tickets, ticket_types, events / JOIN, COUNT, SUM, CASE, GROUP BY | Salih Yiğit Dönmez |
+| Q-18: attendee list of an event | FR-16 | tickets, orders, users, ticket_types, events / 5-table JOIN, ownership filter | Salih Yiğit Dönmez |
+| Q-19: sold-out ticket types of an organizer's upcoming events | FR-12, FR-13 | ticket_types, events, tickets, orders / correlated subquery with COUNT | Salih Yiğit Dönmez |
+
+Changes from Milestone 2 are in section 2.5. All four can be run without Flask from
+`sql/orders_queries.sql`; `test_queries_file` checks their results.
+
+### 4.4 Complex query implementation and evidence
+
+#### Q-16: cancellation rate and refunded amount per event
+
+Page: `/tickets/checkin`, table "Cancellations" (`checkin_events()`). Input: the organizer's id.
+
+```sql
+SELECT e.event_id, e.title, e.start_time, e.status,
+       COUNT(DISTINCT o.order_id)                                       AS orders,
+       COUNT(DISTINCT CASE WHEN o.status = 'cancelled' THEN o.order_id END) AS cancelled_orders,
+       ROUND(100 * COUNT(DISTINCT CASE WHEN o.status = 'cancelled' THEN o.order_id END)
+                 / NULLIF(COUNT(DISTINCT o.order_id), 0), 1)            AS cancel_rate_pct,
+       COALESCE(SUM(CASE WHEN o.status = 'cancelled' THEN tt.price END), 0) AS refunded_amount
+FROM events e
+LEFT JOIN ticket_types tt ON tt.event_id = e.event_id
+LEFT JOIN tickets t       ON t.ticket_type_id = tt.ticket_type_id
+LEFT JOIN orders o        ON o.order_id = t.order_id
+WHERE e.organizer_id = @organizer_id AND e.status IN ('published', 'cancelled')
+GROUP BY e.event_id, e.title, e.start_time, e.status
+ORDER BY cancel_rate_pct IS NULL, cancel_rate_pct DESC, e.start_time;
+```
+
+The join gives one row per ticket. An order with three tickets appears three times, so orders are
+counted with DISTINCT. The refund is the sum of ticket prices, so there every row counts. NULLIF
+avoids a division by zero for events without orders; the page leaves those events out with HAVING.
+
+Output for organizer 4 (first 3 of 7 rows):
+
+| event_id | title | orders | cancelled_orders | cancel_rate_pct | refunded_amount |
+|---|---|---|---|---|---|
+| 10 | Late Night Laughs | 10 | 1 | 10.0 | 300.00 |
+| 14 | Winter Light Festival | 4 | 0 | 0.0 | 0.00 |
+| 2 | Beginner Pottery Workshop | 0 | 0 | NULL | 0.00 |
+
+#### Q-17: a user's orders
+
+Page: `/tickets/` (`index()`). Input: the logged-in user's id.
+
+```sql
+SELECT o.order_id, o.created_at, o.status, o.payment_method,
+       e.event_id, e.title, e.start_time,
+       COUNT(*)       AS ticket_count,
+       SUM(tt.price)  AS total_amount,
+       CASE WHEN e.start_time > NOW() THEN 'upcoming' ELSE 'past' END AS period
+FROM orders o
+JOIN tickets t       ON t.order_id = o.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+WHERE o.user_id = @user_id
+GROUP BY o.order_id, o.created_at, o.status, o.payment_method,
+         e.event_id, e.title, e.start_time
+ORDER BY e.start_time DESC, o.order_id DESC;
+```
+
+The tickets of an order are grouped into one row, and the total is calculated from their prices. The
+page adds the venue, shows upcoming orders first, and reads 20 orders per page with LIMIT and OFFSET.
+
+Output for user 11:
+
+| order_id | title | status | ticket_count | total_amount | period |
+|---|---|---|---|---|---|
+| 11 | Winter Rock Night | paid | 2 | 700.00 | upcoming |
+| 2 | Late Night Laughs | paid | 3 | 590.00 | past |
+
+#### Q-18: attendee list of an event
+
+Page: `/tickets/checkin/<event_id>` (`checkin()`). Input: the event's id and the organizer's id.
+
+```sql
+SELECT u.full_name, u.email, tt.name AS ticket_type,
+       t.ticket_id, t.ticket_code, t.checked_in_at
+FROM tickets t
+JOIN orders o        ON o.order_id = t.order_id AND o.status = 'paid'
+JOIN users u         ON u.user_id = o.user_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+WHERE tt.event_id = @past_event_id AND e.organizer_id = @organizer_id
+ORDER BY u.full_name, t.ticket_id;
+```
+
+Only tickets of paid orders are valid, so cancelled orders are left out in the join. The organizer
+condition stops one organizer from reading another organizer's guests. The page masks the codes,
+because a full code is enough to enter.
+
+Output for event 10: 18 valid tickets, 13 of them checked in. First 3 rows:
+
+| full_name | ticket_type | ticket_id | ticket_code | checked_in_at |
+|---|---|---|---|---|
+| Ahmet Yıldız | Standard | 3 | JET79ZTRYZKG | NULL |
+| Ahmet Yıldız | Standard | 4 | YSSC7Q896NP2 | 2026-10-17 20:37:00 |
+| Ahmet Yıldız | Student | 5 | S7A8UP7DFV6A | NULL |
+
+#### Q-19: sold-out ticket types
+
+Page: `/tickets/checkin`, table "Sold-out ticket types" (`checkin_events()`). Input: the organizer's id.
+
+```sql
+SELECT e.event_id, e.title, e.start_time, tt.name AS ticket_type, tt.quota
+FROM ticket_types tt
+JOIN events e ON e.event_id = tt.event_id
+WHERE e.organizer_id = @sold_out_organizer_id
+  AND e.status = 'published'
+  AND e.start_time > NOW()
+  AND tt.quota <= (SELECT COUNT(*)
+                   FROM tickets t
+                   JOIN orders o ON o.order_id = t.order_id
+                   WHERE t.ticket_type_id = tt.ticket_type_id
+                     AND o.status = 'paid')
+ORDER BY e.start_time, e.event_id, tt.ticket_type_id;
+```
+
+The subquery is correlated: for each ticket type it counts that type's paid tickets and compares
+them with the quota. When an order is cancelled, the count drops and the type leaves the list. A
+type with sales cannot be changed (FR-11), so each row links to the page where the organizer can add
+another ticket type if the venue still has room.
+
+Output for organizer 9:
+
+| event_id | title | start_time | ticket_type | quota |
+|---|---|---|---|---|
+| 11 | Winter Rock Night | 2027-12-11 20:00:00 | VIP | 10 |
