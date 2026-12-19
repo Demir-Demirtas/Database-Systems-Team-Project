@@ -45,6 +45,7 @@ bp = Blueprint("tickets", __name__)
 PAGE_SIZE = 20                       # NFR-05: lists are paginated at 20 items
 MAX_TICKETS_PER_ORDER = 10
 MAX_TICKETS_PER_EVENT = 10           # per person, over all their paid orders for the event
+CHECKIN_OPENS_HOURS = 3              # check-in opens this long before the start (FR-16)
 PAYMENT_METHODS = {"credit_card": "Credit card", "debit_card": "Debit card",
                    "bank_transfer": "Bank transfer"}       # 'free' is set automatically
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"         # no O, I, 0, 1 (schema CHECK)
@@ -203,18 +204,18 @@ INSERT_ORDER = "INSERT INTO orders (user_id, payment_method) VALUES (%s, %s)"
 INSERT_TICKET = "INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s)"
 
 # FR-16: the organizer's own event; also whether check-in is open now.
-OWN_EVENT = """SELECT e.event_id, e.title, e.start_time, e.end_time, e.status,
+OWN_EVENT = f"""SELECT e.event_id, e.title, e.start_time, e.end_time, e.status,
        v.name AS venue, v.city,
-       e.start_time - INTERVAL 3 HOUR AS checkin_opens,
-       CASE WHEN NOW() < e.start_time - INTERVAL 3 HOUR THEN 'not_open'
+       e.start_time - INTERVAL {CHECKIN_OPENS_HOURS} HOUR AS checkin_opens,
+       CASE WHEN NOW() < e.start_time - INTERVAL {CHECKIN_OPENS_HOURS} HOUR THEN 'not_open'
             WHEN NOW() > e.end_time THEN 'closed'
             ELSE 'open' END AS checkin_state
 FROM events e
 JOIN venues v ON v.venue_id = e.venue_id
 WHERE e.event_id = %s AND e.organizer_id = %s"""
 
-ORGANIZER_EVENTS = """SELECT e.event_id, e.title, e.start_time, e.end_time, v.name AS venue, v.city,
-       CASE WHEN NOW() < e.start_time - INTERVAL 3 HOUR THEN 'not_open'
+ORGANIZER_EVENTS = f"""SELECT e.event_id, e.title, e.start_time, e.end_time, v.name AS venue, v.city,
+       CASE WHEN NOW() < e.start_time - INTERVAL {CHECKIN_OPENS_HOURS} HOUR THEN 'not_open'
             WHEN NOW() > e.end_time THEN 'closed'
             ELSE 'open' END AS checkin_state,
        (SELECT COUNT(*) FROM tickets t
@@ -295,20 +296,20 @@ FOR SHARE OF tt"""
 LOCK_ORDER = "SELECT order_id FROM orders WHERE order_id = %s FOR UPDATE"
 
 # U (FR-16, NFR-08): one conditional UPDATE. 1 row = admitted, 0 rows = rejected.
-CHECK_IN = """UPDATE tickets t
+CHECK_IN = f"""UPDATE tickets t
 JOIN orders o        ON o.order_id = t.order_id
 JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
 JOIN events e        ON e.event_id = tt.event_id
 SET t.checked_in_at = NOW()
 WHERE t.ticket_code = %s AND tt.event_id = %s AND e.organizer_id = %s
   AND o.status = 'paid' AND t.checked_in_at IS NULL
-  AND NOW() BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time"""
+  AND NOW() BETWEEN e.start_time - INTERVAL {CHECKIN_OPENS_HOURS} HOUR AND e.end_time"""
 
 # Why a scan failed. It only finds tickets of the organizer's own event, so another
 # organizer cannot learn anything about them.
-SCAN_RESULT = """SELECT CASE WHEN o.status = 'cancelled'     THEN 'cancelled'
+SCAN_RESULT = f"""SELECT CASE WHEN o.status = 'cancelled'     THEN 'cancelled'
             WHEN t.checked_in_at IS NOT NULL THEN 'used'
-            WHEN NOW() NOT BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time THEN 'not_open'
+            WHEN NOW() NOT BETWEEN e.start_time - INTERVAL {CHECKIN_OPENS_HOURS} HOUR AND e.end_time THEN 'not_open'
             ELSE 'valid' END AS result,
        t.checked_in_at, u.full_name, tt.name AS ticket_type
 FROM tickets t
@@ -679,7 +680,8 @@ def _scan(uid, event_id, raw_code):
     if info["result"] == "used":
         return "danger", f"{code}: already used at {format_datetime(info['checked_in_at'])}."
     if info["result"] == "not_open":
-        return "warning", f"{code}: check-in is open from 3 hours before the start until the end."
+        return "warning", (f"{code}: check-in is open from {CHECKIN_OPENS_HOURS} hours before the start "
+                           "until the end.")
     return "danger", f"{code}: the ticket could not be checked in. Please scan again."
 
 
@@ -693,7 +695,8 @@ def checkin_events():
     sold_out = query(SOLD_OUT_TYPES, (uid,)) if page == 1 else []
     cancellations = query(CANCELLATIONS, (uid,)) if page == 1 else []
     return render_template("tickets/checkin_events.html", events=events, page=page, has_next=has_next,
-                           sold_out=sold_out, cancellations=cancellations)
+                           sold_out=sold_out, cancellations=cancellations,
+                           opens_hours=CHECKIN_OPENS_HOURS)
 
 
 @bp.route("/checkin/<int:event_id>", methods=["GET", "POST"])

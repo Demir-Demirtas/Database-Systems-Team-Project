@@ -3,7 +3,7 @@
 {% block title %}Check-in{% endblock %}
 {% block content %}
 <h1 class="h3 mb-3">Check-in</h1>
-<p class="text-body-secondary">Choose one of your published events. Check-in is open from 3 hours before the start until the end.</p>
+<p class="text-body-secondary">Choose one of your published events. Check-in is open from {{ opens_hours }} hours before the start until the end.</p>
 
 {% if events %}
   <div class="list-group">
