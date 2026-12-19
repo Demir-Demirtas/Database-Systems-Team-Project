@@ -10,6 +10,7 @@ SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 SET @user_id       = 11;   -- has one past and one upcoming order
 SET @organizer_id  = 4;    -- organizer of events 10 and 14 (one has a cancelled order)
 SET @past_event_id = 10;   -- Late Night Laughs (already held, has check-ins; organizer 4)
+SET @sold_out_organizer_id = 9;   -- organizer of event 11, whose VIP type is sold out
 
 -- Q-T1 (Q-16): cancellation rate and refunded amount per event of an organizer (FR-15, FR-20)
 -- Replaces the remaining-seats query of Milestone 2, which repeated Q-11.
@@ -60,16 +61,17 @@ JOIN events e        ON e.event_id = tt.event_id
 WHERE tt.event_id = @past_event_id AND e.organizer_id = @organizer_id
 ORDER BY u.full_name, t.ticket_id;
 
--- Q-T4 (Q-19): sold-out ticket types of upcoming events (FR-12, FR-13)
+-- Q-T4 (Q-19): sold-out ticket types of an organizer's upcoming events (FR-12, FR-13)
 -- Correlated subquery: the type is sold out when its paid tickets reach the quota.
 SELECT e.event_id, e.title, e.start_time, tt.name AS ticket_type, tt.quota
 FROM ticket_types tt
 JOIN events e ON e.event_id = tt.event_id
-WHERE e.status = 'published'
+WHERE e.organizer_id = @sold_out_organizer_id
+  AND e.status = 'published'
   AND e.start_time > NOW()
   AND tt.quota <= (SELECT COUNT(*)
                    FROM tickets t
                    JOIN orders o ON o.order_id = t.order_id
                    WHERE t.ticket_type_id = tt.ticket_type_id
                      AND o.status = 'paid')
-ORDER BY e.start_time, e.event_id;
+ORDER BY e.start_time, e.event_id, tt.ticket_type_id;

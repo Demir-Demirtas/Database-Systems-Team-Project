@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 import pytest
 
@@ -415,6 +416,8 @@ def _load_file(cur, name):
         stmt = "\n".join(line for line in stmt.splitlines() if not line.lstrip().startswith("--")).strip()
         if stmt:
             cur.execute(stmt)
+            if cur.with_rows:           # ANALYZE TABLE returns a result
+                cur.fetchall()
 
 
 @pytest.fixture(scope="module")
@@ -456,6 +459,44 @@ def test_bulk_data_volume(bulk):
     assert orders == 35000 and 95000 <= tickets <= 105000, (orders, tickets)
     assert 0.05 <= cancelled / orders <= 0.09, cancelled
     assert 0.80 <= checked_in / past_paid <= 0.90, (checked_in, past_paid)
+
+
+def test_bulk_pages_open_under_one_second(bulk):
+    """NFR-05 right after loading the bulk files, for the busiest user, event and organizers."""
+    from app import create_app
+
+    class BulkConfig(Config):
+        DB_NAME = BULK_DB
+        TESTING = True
+        SECRET_KEY = "tickets-tests"
+
+    def first(sql):
+        bulk.execute(sql + " ORDER BY COUNT(*) DESC LIMIT 1")
+        return bulk.fetchone()
+
+    sold = (" FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id"
+            " JOIN events e ON e.event_id = tt.event_id WHERE e.status = 'published'")
+    buyer = first("SELECT user_id FROM orders GROUP BY user_id")[0]
+    most_events = first("SELECT organizer_id FROM events WHERE status = 'published' GROUP BY organizer_id")[0]
+    most_tickets = first("SELECT e.organizer_id" + sold + " GROUP BY e.organizer_id")[0]
+    event_id, owner = first("SELECT e.event_id, e.organizer_id" + sold + " GROUP BY e.event_id, e.organizer_id")
+    on_sale = first("SELECT e.event_id" + sold + " AND e.start_time > NOW() GROUP BY e.event_id")[0]
+
+    app = create_app(BulkConfig)
+    slow = []
+    for uid, path in ((buyer, "/tickets/"), (2, f"/tickets/buy/{on_sale}"),
+                      (most_events, "/tickets/checkin"), (most_tickets, "/tickets/checkin"),
+                      (owner, f"/tickets/checkin/{event_id}")):
+        bulk.execute("SELECT email FROM users WHERE user_id = %s", (uid,))
+        client = app.test_client()
+        client.post("/auth/login", data={"email": bulk.fetchone()[0], "password": DEMO_PASSWORD})
+        start = time.perf_counter()
+        status = client.get(path).status_code
+        seconds = time.perf_counter() - start
+        assert status == 200, (uid, path)
+        if seconds >= 1:
+            slow.append(f"user {uid} {path}: {seconds:.1f} s")
+    assert not slow, slow
 
 
 def test_sample_data_shape(cur):
@@ -510,13 +551,8 @@ def test_queries_file(db):
 
     assert len(q_t3) == 18 and sum(r["checked_in_at"] is not None for r in q_t3) == 13
 
-    cur.execute("""SELECT tt.ticket_type_id FROM ticket_types tt JOIN events e ON e.event_id = tt.event_id
-                   WHERE e.status = 'published' AND e.start_time > NOW()
-                     AND tt.quota <= (SELECT COUNT(*) FROM tickets t JOIN orders o ON o.order_id = t.order_id
-                                      WHERE t.ticket_type_id = tt.ticket_type_id AND o.status = 'paid')""")
-    sold_out = {r[0] for r in cur.fetchall()}
     conn.close()
-    assert len(q_t4) == len(sold_out), "Q-T4 must list exactly the sold-out types of upcoming events"
+    assert [(r["event_id"], r["ticket_type"]) for r in q_t4] == [(11, "VIP")]   # organizer 9
 
 
 # ================================================================ 4. routes
@@ -766,6 +802,50 @@ def test_checkin_rules(app, fx):
 def test_cancellation_rates_for_organizer(app):
     page = login(app, 4).get("/tickets/checkin").get_data(as_text=True)
     assert "Cancellations" in page and "10.0 %" in page and "₺300.00" in page
+
+
+def test_sold_out_types_for_organizer(app):
+    """Q-T4 on the organizer's page: only their own, upcoming, published events with no seat left."""
+    def event(title, organizer, start, status="published", sold=2, order_status="paid"):
+        q(f"""INSERT INTO events (organizer_id, venue_id, category_id, title, start_time, end_time,
+                                  status, created_at, cancelled_at)
+              VALUES (%s, 2, 1, %s, NOW() + INTERVAL {start}, NOW() + INTERVAL {start} + INTERVAL 1 HOUR,
+                      %s, NOW() - INTERVAL 20 DAY, IF(%s = 'cancelled', NOW(), NULL))""",
+          (organizer, title, status, status))
+        event_id = one("SELECT MAX(event_id) FROM events")
+        q("""INSERT INTO ticket_types (event_id, name, price, quota, sales_start, sales_end)
+             SELECT event_id, 'Balcony', 40, 2, created_at, start_time FROM events WHERE event_id = %s""", (event_id,))
+        type_id = one("SELECT MAX(ticket_type_id) FROM ticket_types")
+        q("""INSERT INTO orders (user_id, payment_method, status, created_at, cancelled_at)
+             VALUES (2, 'credit_card', %s, NOW() - INTERVAL 15 DAY, IF(%s = 'cancelled', NOW(), NULL))""",
+          (order_status, order_status))
+        order_id = one("SELECT MAX(order_id) FROM orders")
+        for i in range(sold):
+            code = "SLD" + "".join(chr(ord("A") + int(d)) for d in f"{type_id:08d}") + "AB"[i]
+            q("INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s)",
+              (order_id, type_id, code))
+        return event_id
+
+    listed = event("Full house", 9, "20 DAY")
+    event("One seat left", 9, "20 DAY", sold=1)
+    event("Seats given back", 9, "20 DAY", order_status="cancelled")
+    event("Already held", 9, "-5 DAY")
+    event("Called off", 9, "20 DAY", status="cancelled")
+    event("Full but not mine", 10, "20 DAY")
+
+    def section(uid, path="/tickets/checkin"):
+        html = login(app, uid).get(path).get_data(as_text=True)
+        found = re.search(r'<section id="sold-out">(.*?)</section>', html, re.S)
+        return found.group(1) if found else ""
+
+    own = section(9)
+    assert "Full house" in own and "Balcony" in own
+    assert f'href="/events/{listed}/ticket-types"' in own, "link to add another ticket type"
+    for title in ("One seat left", "Seats given back", "Already held", "Called off", "Full but not mine"):
+        assert title not in own, title
+    assert "Full but not mine" in section(10) and "Full house" not in section(10)
+    assert section(9, "/tickets/checkin?page=2") == "", "only on the first page"
+    assert section(4) == "", "no box when nothing is sold out"
 
 
 # ================================================================ 5. simultaneous requests

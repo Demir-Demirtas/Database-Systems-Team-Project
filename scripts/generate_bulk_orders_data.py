@@ -217,7 +217,10 @@ def main():
         lines.append("INSERT INTO tickets (ticket_id, order_id, ticket_type_id, ticket_code, checked_in_at) VALUES")
         lines.append(",\n".join(f"({i}, {o}, {t}, '{code}', {sql_time(ch)})"
                                 for i, o, t, code, ch in part) + ";\n")
-    lines.append("COMMIT;")
+    lines += ["COMMIT;", "",
+              "-- Refresh the index statistics. Without this MySQL still expects the few rows of data.sql",
+              "-- and reads the whole tickets table instead of using the indexes (NFR-05).",
+              "ANALYZE TABLE users, organizer_profiles, venues, events, ticket_types, orders, tickets;"]
     Path(args.output).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     cancelled = sum(o[3] == "cancelled" for o in orders)
     checked = sum(t[4] is not None for t in tickets)
