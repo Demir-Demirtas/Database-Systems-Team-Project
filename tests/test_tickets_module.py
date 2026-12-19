@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import threading
+import time
 
 import pytest
 
@@ -458,6 +459,44 @@ def test_bulk_data_volume(bulk):
     assert orders == 35000 and 95000 <= tickets <= 105000, (orders, tickets)
     assert 0.05 <= cancelled / orders <= 0.09, cancelled
     assert 0.80 <= checked_in / past_paid <= 0.90, (checked_in, past_paid)
+
+
+def test_bulk_pages_open_under_one_second(bulk):
+    """NFR-05 right after loading the bulk files, for the busiest user, event and organizers."""
+    from app import create_app
+
+    class BulkConfig(Config):
+        DB_NAME = BULK_DB
+        TESTING = True
+        SECRET_KEY = "tickets-tests"
+
+    def first(sql):
+        bulk.execute(sql + " ORDER BY COUNT(*) DESC LIMIT 1")
+        return bulk.fetchone()
+
+    sold = (" FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id"
+            " JOIN events e ON e.event_id = tt.event_id WHERE e.status = 'published'")
+    buyer = first("SELECT user_id FROM orders GROUP BY user_id")[0]
+    most_events = first("SELECT organizer_id FROM events WHERE status = 'published' GROUP BY organizer_id")[0]
+    most_tickets = first("SELECT e.organizer_id" + sold + " GROUP BY e.organizer_id")[0]
+    event_id, owner = first("SELECT e.event_id, e.organizer_id" + sold + " GROUP BY e.event_id, e.organizer_id")
+    on_sale = first("SELECT e.event_id" + sold + " AND e.start_time > NOW() GROUP BY e.event_id")[0]
+
+    app = create_app(BulkConfig)
+    slow = []
+    for uid, path in ((buyer, "/tickets/"), (2, f"/tickets/buy/{on_sale}"),
+                      (most_events, "/tickets/checkin"), (most_tickets, "/tickets/checkin"),
+                      (owner, f"/tickets/checkin/{event_id}")):
+        bulk.execute("SELECT email FROM users WHERE user_id = %s", (uid,))
+        client = app.test_client()
+        client.post("/auth/login", data={"email": bulk.fetchone()[0], "password": DEMO_PASSWORD})
+        start = time.perf_counter()
+        status = client.get(path).status_code
+        seconds = time.perf_counter() - start
+        assert status == 200, (uid, path)
+        if seconds >= 1:
+            slow.append(f"user {uid} {path}: {seconds:.1f} s")
+    assert not slow, slow
 
 
 def test_sample_data_shape(cur):
