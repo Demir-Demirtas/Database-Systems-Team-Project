@@ -94,6 +94,44 @@ The sample data already contains demo accounts, all with the password `DemoPass1
 To reset the database at any time, run step 4 again (schema.sql drops and recreates it).
 After a schema change on `main`, every member must reset the database this way.
 
+## Full demo dataset
+
+`sql/data.sql` is the small base dataset that the tests use. For the demo, load the generated files on top
+of it, in this order (each file depends on the ones before it; the whole load takes a few seconds):
+
+```bash
+mysql -u root -p < sql/schema.sql
+mysql -u root -p data_menders < sql/data.sql
+mysql -u root -p data_menders < sql/generated_users_data.sql     # users, applications, organizer profiles
+mysql -u root -p data_menders < sql/generated_venues_data.sql    # venues, capacities, categories
+mysql -u root -p data_menders < sql/generated_events_data.sql    # events, ticket types
+mysql -u root -p data_menders < sql/generated_orders_data.sql    # orders, tickets
+mysql -u root -p data_menders < sql/generated_social_data.sql    # follows, favorites
+```
+
+In Windows PowerShell use `source` for every file, with the character set so that Turkish letters load correctly:
+
+```powershell
+foreach ($f in "schema", "data", "generated_users_data", "generated_venues_data", "generated_events_data",
+               "generated_orders_data", "generated_social_data") {
+  if ($f -eq "schema") { mysql -u root -p --default-character-set=utf8mb4 -e "source sql/$f.sql" }
+  else { mysql -u root -p --default-character-set=utf8mb4 data_menders -e "source sql/$f.sql" }
+}
+```
+
+(If `mysql` is not found, use its full path, e.g. `& "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe"`.)
+
+Demo accounts (password `DemoPass123!` for all of them):
+
+| Role | E-mail | Useful for |
+|---|---|---|
+| admin | `admin@example.com` | applications, statistics, venues, categories, users, reports |
+| organizer | `mehmet.kaya@example.com` | my events, ticket types, check-in, dashboard, my venues |
+| attendee | `ayse.yilmaz@example.com` | search, buying and cancelling tickets, feed, follows and saved events |
+
+Every generated account has the same password; their e-mail addresses are in `sql/generated_users_data.sql`.
+Reload only `schema.sql` and `data.sql` before running the tests (see Tests).
+
 ## Writing SQL
 
 Use the helpers in `app/db.py`; never put user input into SQL with f-strings or `+`.

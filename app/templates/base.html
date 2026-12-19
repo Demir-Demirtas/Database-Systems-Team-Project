@@ -18,6 +18,7 @@
       <div class="collapse navbar-collapse" id="nav">
         <ul class="navbar-nav me-auto">
           <li class="nav-item"><a class="nav-link" href="{{ url_for('events.index') }}">Events</a></li>
+          <li class="nav-item"><a class="nav-link {{ 'active' if request.endpoint == 'auth.organizers' }}" href="{{ url_for('auth.organizers') }}">Organizers</a></li>
           {% if session.user_id %}
             <li class="nav-item"><a class="nav-link" href="{{ url_for('tickets.index') }}">My Tickets</a></li>
             <li class="nav-item dropdown">
@@ -40,6 +41,7 @@
           {% if session.role == 'admin' %}
             <li class="nav-item"><a class="nav-link" href="{{ url_for('admin.index') }}">Admin</a></li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.applications') }}">Applications</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if request.endpoint == 'auth.statistics' }}" href="{{ url_for('auth.statistics') }}">Statistics</a></li>
           {% endif %}
         </ul>
         <ul class="navbar-nav">

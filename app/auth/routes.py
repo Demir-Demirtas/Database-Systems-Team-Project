@@ -1,6 +1,7 @@
 """Accounts & authentication — owner: Demir Demirtaş (FR-01 … FR-04, FR-07, NFR-01, NFR-02)."""
 import re
 import secrets
+from datetime import date, datetime
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from mysql.connector import IntegrityError
@@ -402,6 +403,79 @@ def applications():
         "JOIN users r ON r.user_id = a.reviewed_by "
         "WHERE a.status <> 'pending' ORDER BY a.reviewed_at DESC LIMIT 20")
     return render_template("auth/applications.html", pending=pending, organizers=organizers, reviewed=reviewed)
+
+
+# Q-02: monthly registrations and organizer-application funnel (FR-01, FR-04, FR-08).
+# A user can have several applications, so users are counted with DISTINCT.
+MONTHLY_FUNNEL = (
+    "SELECT YEAR(u.created_at) AS reg_year, MONTH(u.created_at) AS reg_month, "
+    "       COUNT(DISTINCT u.user_id) AS new_users, "
+    "       COUNT(DISTINCT a.user_id) AS users_who_applied, "
+    "       COUNT(a.user_id) AS applications, "
+    "       COALESCE(SUM(a.status = 'approved'), 0) AS approved, "
+    "       COALESCE(SUM(a.status = 'rejected'), 0) AS rejected, "
+    "       ROUND(100 * SUM(a.status = 'approved') / NULLIF(SUM(a.status <> 'pending'), 0), 1) "
+    "         AS approval_rate_pct "
+    "FROM users u LEFT JOIN organizer_applications a ON a.user_id = u.user_id "
+    "WHERE u.created_at >= %s AND u.created_at < %s "
+    "GROUP BY YEAR(u.created_at), MONTH(u.created_at) "
+    "ORDER BY reg_year, reg_month")
+
+# Q-03: organizer directory, most-followed first (FR-04, FR-09, FR-17).
+# Two correlated subqueries instead of joining two 1:N tables, so the counts are not multiplied.
+ORGANIZER_DIRECTORY = (
+    "SELECT op.user_id, op.organization_name, op.website, "
+    "       (SELECT COUNT(*) FROM events e WHERE e.organizer_id = op.user_id "
+    "        AND e.status = 'published' AND e.start_time > NOW()) AS upcoming_events, "
+    "       (SELECT COUNT(*) FROM follows f WHERE f.organizer_id = op.user_id) AS followers "
+    "FROM organizer_profiles op JOIN users u ON u.user_id = op.user_id "
+    "WHERE op.status = 'approved' AND u.is_active = TRUE "
+    "ORDER BY followers DESC, op.organization_name "
+    "LIMIT %s")
+DIRECTORY_SIZE = 10
+MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _month_start(d, add=0):
+    """First day of the month of d, moved by `add` months."""
+    m = d.year * 12 + d.month - 1 + add
+    return date(m // 12, m % 12 + 1, 1)
+
+
+@bp.route("/statistics")
+@role_required("admin")
+def statistics():
+    """Admin page: registrations and the application funnel per month (Q-02) for a date range."""
+    today = date.today()
+    defaults = {"from": _month_start(today, -11).isoformat(), "to": _month_start(today, 1).isoformat()}
+    form = {k: request.args.get(k, defaults[k]).strip() for k in defaults}
+    errors = {}
+    parsed = {}
+    for key, label in (("from", "Start date"), ("to", "End date")):
+        try:
+            parsed[key] = datetime.strptime(form[key], "%Y-%m-%d").date()
+        except ValueError:
+            errors[key] = f"{label} must be a date such as 2026-09-01."
+    if not errors and parsed["from"] >= parsed["to"]:
+        errors["to"] = "The end date must be after the start date."
+    if not errors and (parsed["to"] - parsed["from"]).days > 5 * 366:
+        errors["to"] = "Choose a range of at most five years."
+    rows = []
+    if not errors:
+        rows = query(MONTHLY_FUNNEL, (parsed["from"], parsed["to"]))
+    totals = {k: sum(r[k] for r in rows) for k in ("new_users", "users_who_applied", "applications",
+                                                    "approved", "rejected")}
+    decided = totals["approved"] + totals["rejected"]
+    totals["approval_rate_pct"] = round(100 * totals["approved"] / decided, 1) if decided else None
+    return render_template("auth/statistics.html", form=form, errors=errors, rows=rows, totals=totals,
+                           month_names=MONTH_NAMES)
+
+
+@bp.route("/organizers")
+def organizers():
+    """Public page: the most-followed approved organizers with their upcoming events (Q-03)."""
+    rows = query(ORGANIZER_DIRECTORY, (DIRECTORY_SIZE,))
+    return render_template("auth/organizers.html", rows=rows, size=DIRECTORY_SIZE)
 
 
 @bp.route("/applications/<int:user_id>/<int:application_no>/<decision>", methods=["POST"])
