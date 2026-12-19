@@ -510,13 +510,8 @@ def test_queries_file(db):
 
     assert len(q_t3) == 18 and sum(r["checked_in_at"] is not None for r in q_t3) == 13
 
-    cur.execute("""SELECT tt.ticket_type_id FROM ticket_types tt JOIN events e ON e.event_id = tt.event_id
-                   WHERE e.status = 'published' AND e.start_time > NOW()
-                     AND tt.quota <= (SELECT COUNT(*) FROM tickets t JOIN orders o ON o.order_id = t.order_id
-                                      WHERE t.ticket_type_id = tt.ticket_type_id AND o.status = 'paid')""")
-    sold_out = {r[0] for r in cur.fetchall()}
     conn.close()
-    assert len(q_t4) == len(sold_out), "Q-T4 must list exactly the sold-out types of upcoming events"
+    assert [(r["event_id"], r["ticket_type"]) for r in q_t4] == [(11, "VIP")]   # organizer 9
 
 
 # ================================================================ 4. routes
@@ -768,7 +763,6 @@ def test_cancellation_rates_for_organizer(app):
     assert "Cancellations" in page and "10.0 %" in page and "₺300.00" in page
 
 
-# ================================================================ 5. simultaneous requests
 def _together(jobs):
     """Run the jobs at the same moment in threads; return their results."""
     barrier, results = threading.Barrier(len(jobs)), [None] * len(jobs)
