@@ -9,8 +9,8 @@ Routes (prefix /tickets)
   POST /orders/<order_id>/cancel   FR-15  cancel an order
   GET  /buy/<event_id>             FR-13  ticket types of an event and the order form
   POST /buy/<event_id>             FR-13  buy tickets in one transaction (NFR-07, NFR-08)
-  GET  /checkin                    FR-16  the organizer's events, to choose one, and Q-T1
-                                          (cancellation rate per event)
+  GET  /checkin                    FR-16  the organizer's events, to choose one, with Q-T4
+                                          (sold-out types) and Q-T1 (cancellation rate)
   GET  /checkin/<event_id>         FR-16  check-in form, entry count and attendee list (Q-T3)
   POST /checkin/<event_id>         FR-16  check in a ticket code (NFR-08)
 
@@ -267,6 +267,21 @@ WHERE e.organizer_id = %s AND e.status IN ('published', 'cancelled')
 GROUP BY e.event_id, e.title, e.start_time, e.status
 HAVING COUNT(DISTINCT o.order_id) > 0
 ORDER BY cancel_rate_pct DESC, e.start_time"""
+
+# Q-T4 (Q-19): sold-out ticket types of the organizer's upcoming events (FR-12, FR-13).
+# Same as in sql/orders_queries.sql.
+SOLD_OUT_TYPES = """SELECT e.event_id, e.title, e.start_time, tt.name AS ticket_type, tt.quota
+FROM ticket_types tt
+JOIN events e ON e.event_id = tt.event_id
+WHERE e.organizer_id = %s
+  AND e.status = 'published'
+  AND e.start_time > NOW()
+  AND tt.quota <= (SELECT COUNT(*)
+                   FROM tickets t
+                   JOIN orders o ON o.order_id = t.order_id
+                   WHERE t.ticket_type_id = tt.ticket_type_id
+                     AND o.status = 'paid')
+ORDER BY e.start_time, e.event_id, tt.ticket_type_id"""
 
 LOCK_OWN_EVENT = "SELECT event_id FROM events WHERE event_id = %s AND organizer_id = %s FOR SHARE"
 
@@ -675,9 +690,10 @@ def checkin_events():
     _approved_organizer(uid)
     page = _page()
     events, has_next = _paged(ORGANIZER_EVENTS, (uid,), page)
+    sold_out = query(SOLD_OUT_TYPES, (uid,)) if page == 1 else []
     cancellations = query(CANCELLATIONS, (uid,)) if page == 1 else []
     return render_template("tickets/checkin_events.html", events=events, page=page, has_next=has_next,
-                           cancellations=cancellations)
+                           sold_out=sold_out, cancellations=cancellations)
 
 
 @bp.route("/checkin/<int:event_id>", methods=["GET", "POST"])
