@@ -415,6 +415,8 @@ def _load_file(cur, name):
         stmt = "\n".join(line for line in stmt.splitlines() if not line.lstrip().startswith("--")).strip()
         if stmt:
             cur.execute(stmt)
+            if cur.with_rows:           # ANALYZE TABLE returns a result
+                cur.fetchall()
 
 
 @pytest.fixture(scope="module")
