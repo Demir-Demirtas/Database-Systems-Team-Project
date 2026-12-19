@@ -143,3 +143,188 @@ Candidate keys: ticket_id, ticket_code
   business rule cannot: all tickets of an order are for one event (`order_id → event_id`). `order_id`
   and `event_id` are in different tables, so the purchase transaction checks it, and the test
   `test_sample_data_rule[one event per order]` checks it on the data.
+
+## 4. SQL queries and CRUD
+
+### 4.1 CRUD operations
+
+| Operation / FR ID | C/R/U/D | Role / route | Tables | Responsible member |
+|---|---|---|---|---|
+| Buy tickets / FR-13 | C | Logged-in user, not the event's organizer / `POST /tickets/buy/<event_id>` | orders, tickets (reads users, events, ticket_types) | Salih Yiğit Dönmez |
+| My orders, order page / FR-14 | R | Order owner / `GET /tickets/`, `GET /tickets/orders/<order_id>` | orders, tickets, ticket_types, events, venues | Salih Yiğit Dönmez |
+| Attendee list / FR-16 | R | The event's organizer / `GET /tickets/checkin/<event_id>` | tickets, orders, users, ticket_types, events | Salih Yiğit Dönmez |
+| Check in a ticket / FR-16 | U | The event's organizer / `POST /tickets/checkin/<event_id>` | tickets (reads orders, ticket_types, events) | Salih Yiğit Dönmez |
+| Cancel an order / FR-15 | D (logical) | Order owner / `POST /tickets/orders/<order_id>/cancel` | orders (reads tickets, ticket_types, events) | Salih Yiğit Dönmez |
+
+**Why the delete is logical.** An order is a financial record. If its rows were removed, the refunded
+amount and the cancellation rate (Q-16) could not be calculated, and the sales and check-in history
+would be lost. Cancelling therefore marks the order as deleted: its tickets are no longer valid, its
+seats are for sale again, and it no longer counts in sales. A physical DELETE is not applicable for
+this module, and the database refuses it with the RESTRICT foreign key (section 4.2, operation D).
+
+### 4.2 CRUD implementation and evidence
+
+All operations below were done through the application, as user 2 (attendee) and organizer 9. The
+rows shown are the database contents after each step. Source: `app/tickets/routes.py`; the same SQL
+with session variables is in `sql/orders_crud.sql`.
+
+#### C: buy tickets (FR-13, NFR-07, NFR-08)
+
+Everything runs in one transaction in `_place_order()`:
+
+```sql
+-- 1. lock the buyer, so two purchases of one person run one after the other
+SELECT is_active FROM users WHERE user_id = %s FOR UPDATE;
+
+-- 2. lock the event: it cannot be cancelled or edited during the purchase
+SELECT e.event_id, e.organizer_id, e.status, (e.start_time > NOW()) AS upcoming,
+       (op.status = 'approved' AND org.is_active = TRUE) AS organizer_ok
+FROM events e
+JOIN organizer_profiles op ON op.user_id = e.organizer_id
+JOIN users org             ON org.user_id = e.organizer_id
+WHERE e.event_id = %s
+FOR SHARE OF e;
+
+-- 3. the buyer's tickets for this event, and their newest order for it
+SELECT COUNT(CASE WHEN o.status = 'paid' THEN 1 END) AS held, MAX(o.order_id) AS last_order_id
+FROM orders o
+JOIN tickets t       ON t.order_id = o.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+WHERE o.user_id = %s AND tt.event_id = %s;
+
+-- 4. lock the chosen ticket types; a second buyer of the same type waits here
+SELECT ticket_type_id, event_id, name, price, quota,
+       (NOW() BETWEEN sales_start AND sales_end) AS on_sale
+FROM ticket_types
+WHERE ticket_type_id IN (%s, %s)
+ORDER BY ticket_type_id
+FOR UPDATE;
+
+-- 5. count the sold seats with a locking read, which sees the latest committed rows
+SELECT t.ticket_type_id, COUNT(*) AS sold
+FROM tickets t
+JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
+WHERE t.ticket_type_id IN (%s, %s)
+GROUP BY t.ticket_type_id
+FOR SHARE;
+
+-- 6. one order, and one row per ticket
+INSERT INTO orders (user_id, payment_method) VALUES (%s, %s);
+INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s);
+```
+
+**Input:** 2 Standard (₺350) and 1 Student (₺250) for event 11, credit card.
+**Expected:** one order, three tickets with different codes, three seats fewer.
+**Result:** "Your tickets are booked. Show the codes below at the entrance."
+
+| order_id | user_id | payment_method | status | created_at | cancelled_at |
+|---|---|---|---|---|---|
+| 41 | 2 | credit_card | paid | 2026-12-19 17:57:15 | NULL |
+
+| ticket_id | order_id | ticket_type_id | ticket_code | checked_in_at |
+|---|---|---|---|---|
+| 81 | 41 | 21 | 5F2VFAM7RN5S | NULL |
+| 82 | 41 | 21 | TW6JCGV7PKAJ | NULL |
+| 83 | 41 | 22 | VV6J2MKP5GFE | NULL |
+
+| Seats left of event 11 | Before | After buying | After cancelling |
+|---|---|---|---|
+| Standard (60) | 50 | 48 | 50 |
+| Student (20) | 15 | 14 | 15 |
+| VIP (10) | 0 | 0 | 0 |
+
+**Validation and failure.** If a rule fails, an exception leaves the `transaction()` block and
+everything is rolled back, so there is never an order without tickets. Examples, each with no new
+row in `orders`:
+
+| Input | Message |
+|---|---|
+| 1 ticket of the sold-out VIP type | "VIP: only 0 seat(s) left." |
+| 11 tickets | "An order can have at most 10 tickets." |
+| The same form sent twice | "This order was already placed, so it was not booked again." |
+| The price changed while the page was open | "the price changed from … to …. Check the new total and buy again." |
+
+#### R: my orders, order page and attendee list (FR-14, FR-16)
+
+The order list is Q-17 and the attendee list is Q-18 (section 4.4). The tickets on the order page:
+
+```sql
+SELECT t.ticket_id, t.ticket_code, t.checked_in_at, tt.name AS ticket_type, tt.price
+FROM orders o
+JOIN tickets t       ON t.order_id = o.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+WHERE o.order_id = %s AND o.user_id = %s
+ORDER BY t.ticket_id;
+```
+
+The `user_id` condition is part of the query. Another user who opens `/tickets/orders/41` gets 404,
+so they do not even learn that the order exists.
+
+#### U: check in a ticket (FR-16, NFR-08)
+
+One conditional UPDATE decides whether the ticket is admitted. The number of hours is the constant
+`CHECKIN_OPENS_HOURS`.
+
+```sql
+UPDATE tickets t
+JOIN orders o        ON o.order_id = t.order_id
+JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+JOIN events e        ON e.event_id = tt.event_id
+SET t.checked_in_at = NOW()
+WHERE t.ticket_code = %s AND tt.event_id = %s AND e.organizer_id = %s
+  AND o.status = 'paid' AND t.checked_in_at IS NULL
+  AND NOW() BETWEEN e.start_time - INTERVAL 3 HOUR AND e.end_time;
+```
+
+**Input:** the code of ticket 84. Its event was created in the application one hour before the
+start, so check-in was open.
+
+| Step | Message | `checked_in_at` in the database |
+|---|---|---|
+| Before | | NULL |
+| First scan | "7MMGBAPH9LBL: checked in. Ayşe Yılmaz, General." (1 row changed) | 2026-12-19 17:57:17 |
+| Second scan | "7MMGBAPH9LBL: already used at 19 Dec 2026, 17:57." (0 rows changed) | unchanged |
+| Code `ABC` | "That is not a ticket code: 12 characters, letters and the digits 2–9." | unchanged |
+| Unknown code | "ABCDEFGHJKLM: unknown code for this event." | unchanged |
+
+Two people scanning the same code at the same moment cannot both admit it: the second UPDATE waits
+for the row lock and then finds `checked_in_at` already set.
+
+#### D: cancel an order, logical delete (FR-15)
+
+```sql
+UPDATE orders o
+SET o.status = 'cancelled', o.cancelled_at = NOW()
+WHERE o.order_id = %s AND o.user_id = %s AND o.status = 'paid'
+  AND NOT EXISTS (SELECT 1
+                  FROM tickets t
+                  JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                  JOIN events e        ON e.event_id = tt.event_id
+                  WHERE t.order_id = o.order_id
+                    AND (e.start_time <= NOW() OR t.checked_in_at IS NOT NULL));
+```
+
+**Input:** order 41 from operation C.
+**Result:** "Your order was cancelled and its seats were released."
+
+| order_id | user_id | payment_method | status | created_at | cancelled_at |
+|---|---|---|---|---|---|
+| 41 | 2 | credit_card | cancelled | 2026-12-19 17:57:15 | 2026-12-19 17:57:16 |
+
+The three tickets are still stored, and the seats are for sale again (last column of the seats table
+above). No counter has to be updated, because only tickets of paid orders count as sold.
+
+| Refused case | Response |
+|---|---|
+| Cancel again | "This order is already cancelled." |
+| A ticket of the order was used | "A ticket of this order was already used, so the order cannot be cancelled." |
+| The event has started | "The event has already started, so the order can no longer be cancelled." |
+| Another user's order | 404 |
+
+A physical delete is refused by the database:
+
+```
+DELETE FROM orders WHERE order_id = 41;
+ERROR 1451 (23000): Cannot delete or update a parent row: a foreign key constraint fails
+(... FOREIGN KEY (`order_id`) REFERENCES `orders` (`order_id`) ON DELETE RESTRICT)
+```
