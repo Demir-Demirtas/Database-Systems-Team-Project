@@ -70,3 +70,76 @@ CREATE TABLE tickets
 | Q-19 (M3) | Only in `sql/orders_queries.sql`, for all events | On `/tickets/checkin`, for the organizer's own events | The organizer sees which types are sold out and can add another type. |
 | Bulk data file (M3) | Only INSERT statements | Ends with `ANALYZE TABLE` | Pages were slow right after loading (section 6.3). |
 | Sample order 1 (M3) | Placed on 2026-09-06 | Placed on 2026-09-08 | The sales start of event 10 moved to 2026-09-07. |
+
+## 3. Normalization
+
+### 3.1 Functional dependencies and keys
+
+| Relation | Candidate key(s) | Functional dependencies |
+|---|---|---|
+| orders | `order_id` | `order_id → user_id, payment_method, status, created_at, cancelled_at`<br>`cancelled_at → status` (from a CHECK, see 3.2) |
+| tickets | `ticket_id`, `ticket_code` | `ticket_id → order_id, ticket_type_id, ticket_code, checked_in_at`<br>`ticket_code → ticket_id, order_id, ticket_type_id, checked_in_at` |
+
+Prime attributes: `order_id` in orders; `ticket_id` and `ticket_code` in tickets.
+
+Dependencies that do **not** hold, from the business rules:
+
+- `user_id, created_at → order_id`: nothing stops one user from placing two orders in the same second (for two events).
+- `order_id → ticket_type_id`: one order can contain several ticket types.
+- `order_id, ticket_type_id → ticket_id`: one order can contain several tickets of the same type.
+- `user_id → payment_method`: a user can pay differently each time.
+
+### 3.2 Normal form analysis
+
+| Relation | Normal form | Justification |
+|---|---|---|
+| orders | 2NF; 3NF and BCNF except for `cancelled_at → status`, a controlled redundancy | 1NF: every column holds one value. 2NF: the key is one column, so there is no partial dependency. The only determinant that is not a key is `cancelled_at`. |
+| tickets | BCNF | 1NF: one row per ticket, no list of codes in an order. 2NF: both candidate keys are one column. BCNF: the only determinants are `ticket_id` and `ticket_code`, and both are candidate keys. |
+
+**`cancelled_at → status`.** The CHECK constraint says that an order is `cancelled` exactly when
+`cancelled_at` is set. So `status` can be derived from `cancelled_at`, and read strictly this is the
+transitive dependency `order_id → cancelled_at → status`. We keep `status` on purpose:
+
+- The usual danger of such a dependency is that the two values stop matching. Here the DBMS refuses
+  that: a paid order with a cancel time and a cancelled order without one are both rejected with
+  error 3819 (`test_orders_constraints`).
+- Queries of all modules filter with `status = 'paid'`, which says what is meant.
+- Full BCNF needs no new table: dropping `status` and testing `cancelled_at IS NULL` is enough, and
+  no information is lost.
+
+**Values that are not stored.** Storing them would add dependencies that break 3NF:
+
+| Value | Depends on | Calculated in |
+|---|---|---|
+| Order total | the prices of the order's ticket types | Q-17 |
+| Price of a ticket | `ticket_type_id → price` | join with `ticket_types` |
+| Event of an order | `ticket_type_id → event_id` | join with `ticket_types` |
+| Seats left | quota and paid tickets of the type | buy page, Q-19 |
+
+The price is not copied into `tickets` because a ticket type cannot be changed once it has tickets
+(FR-11). `ticket_types.price` is therefore always the price that was paid.
+
+### 3.3 Normalization process
+
+The two tables came directly from the ER diagram, so no existing table had to be split. To show why
+the design has two tables, this is what one table for sales would look like:
+
+```
+SALE(ticket_id, ticket_code, checked_in_at,
+     order_id, user_id, payment_method, status, created_at, cancelled_at,
+     ticket_type_id, type_name, price, quota, event_id)
+Candidate keys: ticket_id, ticket_code
+```
+
+| Problem dependency | Why it is a problem | Step | Result |
+|---|---|---|---|
+| `order_id → user_id, payment_method, status, created_at, cancelled_at` | `order_id` is not a key of SALE. The buyer is repeated on each ticket, and cancelling an order would have to change several rows. | Move these attributes to their own relation, keep `order_id` | **orders**(<u>order_id</u>, user_id, payment_method, status, created_at, cancelled_at) |
+| `ticket_type_id → type_name, price, quota, event_id` | `ticket_type_id` is not a key of SALE. The price is repeated on each ticket, and a type without sales could not be stored. | Move these attributes to their own relation, keep `ticket_type_id` | **ticket_types**(<u>ticket_type_id</u>, event_id, name, price, quota, …) |
+| none left | Only the candidate keys are determinants. | | **tickets**(<u>ticket_id</u>, ticket_code, order_id, ticket_type_id, checked_in_at) |
+
+- **Lossless join.** In each step the shared attribute is the key of the new relation: `order_id` in
+  orders and `ticket_type_id` in ticket_types. Joining the three tables gives exactly the rows of SALE.
+- **Dependency preservation.** Each dependency in the table can be checked inside one relation. One
+  business rule cannot: all tickets of an order are for one event (`order_id → event_id`). `order_id`
+  and `event_id` are in different tables, so the purchase transaction checks it, and the test
+  `test_sample_data_rule[one event per order]` checks it on the data.
