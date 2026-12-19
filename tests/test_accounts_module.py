@@ -682,6 +682,36 @@ def test_flask_accounts():
     cur.execute("SELECT full_name FROM users WHERE user_id = 2")
     check("refused POSTs changed nothing", cur.fetchone()["full_name"] != "Forged")
 
+    # Q-02 statistics page (admin) and Q-03 organizer directory (everyone)
+    check("attendee gets 403 on the statistics page", user.get("/auth/statistics").status_code == 403)
+    guest = app.test_client()
+    check("anonymous user is sent to login from /auth/statistics", guest.get("/auth/statistics").status_code == 302)
+    r = admin.get("/auth/statistics?from=2026-01-01&to=2027-01-01")
+    cur.execute("SELECT COUNT(*) AS n FROM users WHERE created_at >= '2026-01-01' AND created_at < '2027-01-01'")
+    users_2026 = cur.fetchone()["n"]
+    cur.execute("SELECT COUNT(*) AS n FROM organizer_applications a JOIN users u ON u.user_id = a.user_id "
+                "WHERE u.created_at >= '2026-01-01' AND u.created_at < '2027-01-01'")
+    apps_2026 = cur.fetchone()["n"]
+    foot = r.data.decode().split("<tfoot", 1)[-1]
+    check("statistics page (Q-02) totals match the tables", r.status_code == 200
+          and f">{users_2026}<" in foot and f">{apps_2026}<" in foot, (users_2026, apps_2026))
+    r = admin.get("/auth/statistics?from=2026-13-01&to=2027-01-01")
+    check("an invalid date is refused with a message", r.status_code == 200 and b"must be a date" in r.data)
+    r = admin.get("/auth/statistics?from=2026-12-01&to=2026-11-01")
+    check("an end date before the start date is refused", b"must be after the start date" in r.data)
+    r = guest.get("/auth/organizers")
+    cur.execute("SELECT op.organization_name, (SELECT COUNT(*) FROM follows f WHERE f.organizer_id = op.user_id) AS n "
+                "FROM organizer_profiles op JOIN users u ON u.user_id = op.user_id "
+                "WHERE op.status = 'approved' AND u.is_active ORDER BY n DESC, op.organization_name LIMIT 1")
+    top = cur.fetchone()
+    page = r.data.decode()
+    check("organizer directory (Q-03) is public and starts with the most-followed organizer",
+          r.status_code == 200 and top["organization_name"] in page
+          and page.index(top["organization_name"]) < page.index("</tbody>"), top)
+    cur.execute("SELECT organization_name FROM organizer_profiles WHERE status = 'revoked'")
+    revoked = [x["organization_name"] for x in cur.fetchall()]
+    check("revoked organizers are not in the directory", not any(n in page for n in revoked), revoked)
+
     # FR-03 name and password
     user.post("/auth/account/name", data={"full_name": "Ayşe Y."})
     cur.execute("SELECT full_name FROM users WHERE user_id = 2")
