@@ -622,3 +622,12 @@ warm-up request. The users, events and organizers with the most rows were chosen
 | SQL files | 2 |
 | Routes, rules and access | 31 |
 | Simultaneous requests | 4 |
+
+## 7. Individual contribution
+
+| Member / student ID | GitHub username | Tables / FR IDs | Implemented work / query IDs |
+|---|---|---|---|
+| Salih Yiğit Dönmez / 150230051 | `yigitdonmez` | orders, tickets / FR-13, FR-14, FR-15, FR-16, NFR-07, NFR-08 | Ticket purchase, my orders, cancellation, check-in and attendee list; Q-16, Q-17, Q-18, Q-19; sample and bulk data of orders and tickets; `tests/test_tickets_module.py` |
+
+Done in Milestone 4: Q-19 on the organizer's page, the speed problem after loading the full data and
+its test, and this document.
