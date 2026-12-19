@@ -548,3 +548,77 @@ Login, passwords and sessions belong to the accounts module. The ticketing route
 | User opens or cancels another user's order | 404 |
 | POST without a CSRF token | 403 |
 | Organizer buys tickets for their own event | Refused: "You organize this event, so you cannot buy tickets for it." |
+
+## 6. Setup, data and challenges
+
+### 6.1 Setup notes for this module
+
+The setup steps are in `README.md`. The tests of this module need only a running MySQL server and the
+`.env` file. They build their own databases and drop them at the end, so `data_menders` is not changed:
+
+```bash
+python -m pytest tests/test_tickets_module.py -v
+```
+
+The check-in of a new event can be tried on any day, only with the application:
+
+1. As an approved organizer, create an event that starts in about one hour.
+2. Add a ticket type whose sales have already started, and publish the event.
+3. As an attendee, buy a ticket for it and copy the code.
+4. As the organizer, enter the code on `/tickets/checkin/<event_id>`. Entering it again is refused.
+
+### 6.2 Final data population
+
+| Table | Source / method | Actual rows | Script / consistency notes |
+|---|---|---|---|
+| orders | Generated sample data | 40 | `scripts/generate_orders_data.py` (fixed seed), in `sql/data.sql` |
+| tickets | Generated sample data | 80 | same script |
+| orders | Generated bulk data | 35,000 (2,487 cancelled) | `scripts/generate_bulk_orders_data.py` (fixed seed), writes `sql/generated_orders_data.sql` |
+| tickets | Generated bulk data | 99,627 (48,635 checked in) | same script |
+
+With the full demo dataset there are 35,040 orders and 99,707 tickets. The rules of the application
+are also checked on the data, 15 on the sample rows and 16 on the bulk rows. For example: no more
+paid tickets than the quota, sales only inside the sales period, all tickets of an order for one
+event, and check-ins only for paid orders.
+
+### 6.3 Challenges and solutions
+
+| Challenge | Solution / design decision | Result / remaining limitation |
+|---|---|---|
+| **Overselling (NFR-07).** Two buyers could take the last seat at the same time. Locking the ticket type was not enough: in REPEATABLE READ, the waiting buyer still counted the seats from an old snapshot. | The sold seats are counted with a locking read (`FOR SHARE`), and the old snapshot is closed before the transaction starts. | 7 buyers for the last 4 seats: exactly 4 succeed. Buyers of the same ticket type wait for each other for a moment. |
+| **Deadlock.** The limit of 10 tickets per person first used a locking read on `orders`. It also locked index gaps next to other users' orders, and parallel purchases ended in a deadlock. | The purchase first locks the buyer's own `users` row; the count after that is a plain read. All operations take locks in the same order: buyer, event, ticket types, order, tickets. | No deadlock in the parallel tests. If one still happens, the user is asked to try again. |
+| **Double click.** A form sent twice created two orders. | The form carries the buyer's newest order id. If a newer order for the event exists, the form was already used. | The same form sent three times at once creates one order. |
+| **Price change.** An organizer could change the price while a buyer had the page open. | The form carries the prices the buyer saw, and the transaction compares them with the current ones. | Nothing is booked at a price the buyer did not see. |
+| **One ticket used twice (NFR-08).** | Check-in is one conditional UPDATE that changes 1 row or 0 rows. | 4 people scanning one ticket at once: 1 admitted, 3 "already used". |
+| **Slow pages after loading the full data (NFR-05).** The organizer's check-in page took about 5 seconds, once 9.6 seconds. MySQL's statistics still described the small sample data (80 tickets instead of 99,707), so it read the whole tickets table for each event instead of using the index. | `generated_orders_data.sql` now ends with `ANALYZE TABLE`, which refreshes the statistics. | All ticketing pages open in under 0.2 seconds. A test loads the full data and fails if a page needs 1 second or more. |
+
+**Remaining limitations.** Payments are simulated, as defined in the scope of Milestone 1. A single
+ticket of an order cannot be returned; only the whole order can be cancelled.
+
+#### Performance on the full dataset (NFR-05)
+
+MySQL 8.4 and Flask on a laptop, 35,040 orders and 99,707 tickets, 15 requests per page after one
+warm-up request. The users, events and organizers with the most rows were chosen.
+
+| Page | Median | Slowest |
+|---|---|---|
+| My orders (Q-17) | 62 ms | 67 ms |
+| Order page | 60 ms | 74 ms |
+| Buy page | 50 ms | 61 ms |
+| Check-in list, organizer with the most events (Q-16, Q-19) | 76 ms | 86 ms |
+| Check-in list, organizer with the most tickets (Q-16, Q-19) | 82 ms | 166 ms |
+| Attendee list (Q-18) | 56 ms | 59 ms |
+| One purchase (single measurement) | 57 ms | |
+
+#### Tests
+
+`tests/test_tickets_module.py` has 81 tests, and all pass:
+
+| Group | Tests |
+|---|---|
+| Constraints of orders and tickets | 10 |
+| Sample data rules | 16 |
+| Bulk data rules, volume and page speed | 18 |
+| SQL files | 2 |
+| Routes, rules and access | 31 |
+| Simultaneous requests | 4 |
