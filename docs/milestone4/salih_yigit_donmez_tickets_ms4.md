@@ -462,3 +462,89 @@ Output for organizer 9:
 | event_id | title | start_time | ticket_type | quota |
 |---|---|---|---|---|
 | 11 | Winter Rock Night | 2027-12-11 20:00:00 | VIP | 10 |
+
+## 5. Flask architecture (ticketing part)
+
+### 5.1 Files
+
+| Part | File |
+|---|---|
+| Blueprint `tickets`, prefix `/tickets` | `app/tickets/routes.py` |
+| Pages | `app/templates/tickets/`: `index`, `order`, `buy`, `checkin_events`, `checkin`, `_macros` |
+| Raw SQL | `sql/orders_crud.sql`, `sql/orders_queries.sql` |
+| Data generators | `scripts/generate_orders_data.py`, `scripts/generate_bulk_orders_data.py` |
+| Tests | `tests/test_tickets_module.py` (81 tests) |
+
+### 5.2 Transactions and raw SQL
+
+All SQL is written by hand and gets its values as `%s` parameters (NFR-06). Only two things are put
+into the SQL text: the list of `%s` marks for the chosen ticket types, and the constant
+`CHECKIN_OPENS_HOURS`. Neither comes from the user.
+
+Purchase, cancel and check-in use `transaction()` of `app/db.py`, which commits at the end and rolls
+back on any exception. `_fresh_transaction()` first closes the read snapshot that the login check
+left open:
+
+```python
+@contextmanager
+def _fresh_transaction():
+    get_db().commit()
+    with transaction() as cur:
+        yield cur
+```
+
+The end of the purchase, after all checks:
+
+```python
+cur.execute(INSERT_ORDER, (uid, method))
+order_id = cur.lastrowid
+for type_id in ids:
+    for _ in range(items[type_id]):
+        _insert_ticket(cur, order_id, type_id)
+return order_id
+```
+
+Error handling:
+
+- A broken rule raises `PurchaseError`; the page opens again with the message and nothing is stored.
+- Deadlock and lock timeout (1213, 1205) show "Many people are doing this at the same moment. Please try again."
+- A ticket code that already exists (1062) is generated again, up to 5 times.
+
+### 5.3 Routes
+
+| Route / method | View function / page | FR ID / role | DB operation / query ID |
+|---|---|---|---|
+| `/tickets/` (GET) | `index` / `index.html` | FR-14 / logged-in user | SELECT / Q-17 |
+| `/tickets/orders/<order_id>` (GET) | `order` / `order.html` | FR-14 / order owner | SELECT order and its tickets |
+| `/tickets/orders/<order_id>/cancel` (POST) | `cancel` / redirect to the order | FR-15 / order owner | Transaction: UPDATE orders |
+| `/tickets/buy/<event_id>` (GET) | `buy` / `buy.html` | FR-12, FR-13 / logged-in user | SELECT event, ticket types and seats left |
+| `/tickets/buy/<event_id>` (POST) | `buy` / redirect to the order | FR-13, NFR-07, NFR-08 / logged-in user, not the event's organizer | Transaction: INSERT orders, tickets |
+| `/tickets/checkin` (GET) | `checkin_events` / `checkin_events.html` | FR-16, FR-20 / approved organizer | SELECT own events / Q-16, Q-19 |
+| `/tickets/checkin/<event_id>` (GET) | `checkin` / `checkin.html` | FR-16 / the event's organizer | SELECT / Q-18 and the entry count |
+| `/tickets/checkin/<event_id>` (POST) | `checkin` / redirect to the same page | FR-16, NFR-08 / the event's organizer | Transaction: UPDATE tickets |
+
+### 5.4 Application flow
+
+1. The attendee opens an event and goes to the buy page. `buy()` reads the ticket types and seats
+   left, and `buy.html` shows them with a number field for each type.
+2. The form is sent with POST. `_read_quantities()` checks the input and `_place_order()` runs the
+   transaction.
+3. The browser is redirected to the order page, which shows the ticket codes. A refresh there does
+   not send the form again.
+4. The organizer chooses the event on `/tickets/checkin` and enters a code. `_scan()` runs the
+   UPDATE and the page shows whether the ticket is admitted.
+5. On the same page the organizer sees the sold-out ticket types (Q-19) and the cancellations (Q-16).
+
+### 5.5 Authorization
+
+Login, passwords and sessions belong to the accounts module. The ticketing routes use its
+`login_required` and `role_required("organizer")`, and add their own checks:
+
+| Request | Response |
+|---|---|
+| Guest opens `/tickets/` | 302 to `/auth/login?next=/tickets/` |
+| Attendee or admin opens `/tickets/checkin` | 403 |
+| Organizer opens the check-in of another organizer's event | 403 |
+| User opens or cancels another user's order | 404 |
+| POST without a CSRF token | 403 |
+| Organizer buys tickets for their own event | Refused: "You organize this event, so you cannot buy tickets for it." |
