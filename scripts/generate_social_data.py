@@ -257,6 +257,10 @@ START TRANSACTION;
 {inserts("follows", "organizer_id", follows)}
 {inserts("favorites", "event_id", favorites)}
 COMMIT;
+
+-- Refresh the index statistics. Without this MySQL still expects the few rows of data.sql
+-- and chooses worse plans for the social pages until the statistics are updated (NFR-05).
+ANALYZE TABLE follows, favorites;
 """
 
 
