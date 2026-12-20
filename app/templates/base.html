@@ -12,7 +12,7 @@
   <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
   {% block head %}{% endblock %}
 </head>
-<body class="d-flex flex-column min-vh-100">
+<body class="d-flex flex-column min-vh-100" style="--dm-crowd: url('{{ photo_url('crowd', 900) }}')">
   <a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-warning" href="#main">Skip to content</a>
   {% set ep = request.endpoint or '' %}
   <nav class="navbar navbar-expand-lg navbar-light dm-nav" aria-label="Main">
@@ -110,7 +110,7 @@
         <div class="col-6 col-md-4">
           <h2>BBF 302E Term Project</h2>
           <p class="dm-team mb-0">Built by Data Menders: Demir Demirtaş, Ufuk Talha Can Güngör, Mustafa Kerem Erten, Salih Yiğit Dönmez and Bünyamin Tokdemir.</p>
-          <p class="dm-team mt-2 mb-0">Photos from <a href="https://unsplash.com" rel="noopener" target="_blank">Unsplash</a>, free under the Unsplash License.</p>
+          <p class="dm-team mt-2 mb-0">Photos from <a href="https://unsplash.com" rel="noopener" target="_blank">Unsplash</a>, free under the Unsplash License. Event photos show the event's category.</p>
         </div>
       </div>
     </div>

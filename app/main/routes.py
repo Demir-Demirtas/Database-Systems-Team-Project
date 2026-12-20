@@ -1,9 +1,9 @@
 """Home page and shared pages."""
-from datetime import datetime, timedelta
 
 from flask import Blueprint, render_template, session
 
 from app.db import query
+from app.events.routes import _db_now, quick_ranges
 from app.photos import photo_credits, photo_url
 
 bp = Blueprint("main", __name__)
@@ -90,20 +90,16 @@ def _greeting(now):
 
 
 def _quick_filters(now):
-    """Shortcut links under the search box, in the same format as the events page filters."""
-    fmt = "%Y-%m-%dT%H:%M"
-    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    saturday = (now + timedelta(days=(5 - now.weekday()) % 7)).replace(hour=0, minute=0, second=0, microsecond=0)
-    monday = saturday + timedelta(days=2)
-    return [("Today", {"from": now.strftime(fmt), "to": tomorrow.strftime(fmt)}),
-            ("This weekend", {"from": max(now, saturday).strftime(fmt), "to": monday.strftime(fmt)}),
-            ("Next 7 days", {"from": now.strftime(fmt), "to": (now + timedelta(days=7)).strftime(fmt)}),
-            ("Free events", {"max_price": "0"})]
+    """Shortcut links under the search box. The dates come from the events page's own shortcuts
+    (events.routes.quick_ranges), so both pages mean the same thing by "This weekend"."""
+    wanted = ("Today", "This weekend", "Next 7 days")
+    links = [(label, {"from": start, "to": end}) for label, start, end in quick_ranges(now) if label in wanted]
+    return links + [("Free events", {"max_price": "0"})]
 
 
 @bp.route("/")
 def index():
-    now = datetime.now()
+    now = _db_now()          # the database clock, the same one the queries' NOW() uses
     picks = query(POPULAR)
     picks_title = "Popular this week"
     if len(picks) < 3:                       # a quiet week: show what starts next instead

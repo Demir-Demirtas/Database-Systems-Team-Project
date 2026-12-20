@@ -1,13 +1,18 @@
 """Photos used by the theme (owner: Demir Demirtaş).
 
 All photos are from Unsplash and free to use under the Unsplash License (https://unsplash.com/license).
-They are loaded from the Unsplash image CDN, sized by the `w` argument. If a photo cannot be loaded
-(no internet), the pages fall back to a warm background colour, so nothing breaks.
+They are kept in the project, in app/static/photos/, so the demo does not depend on the internet.
+`python scripts/download_photos.py` (re)downloads them. If a file is missing, the photo is loaded
+from the Unsplash image CDN instead; if that fails too, pages fall back to a warm background colour.
 
 Events have no picture of their own in the database, so an event shows the photo of its category.
 """
+import os
+
+from flask import current_app, url_for
 
 CDN = "https://images.unsplash.com/photo-{id}?auto=format&fit=crop&w={w}&q=70"
+LOCAL_WIDTH = 1400          # width of the files in app/static/photos/
 
 # name -> (Unsplash photo id, photographer, photo page)
 PHOTOS = {
@@ -28,12 +33,22 @@ PHOTOS = {
 FALLBACK = "crowd"
 
 
+def file_name(name):
+    """File of a photo in app/static/photos/, e.g. 'Stand-up' -> 'stand-up.jpg'."""
+    return name.lower() + ".jpg"
+
+
 def photo_url(name, w=800):
-    """CDN address of a theme photo or of a category's photo; unknown names get the crowd photo."""
-    photo_id = PHOTOS.get(name, PHOTOS[FALLBACK])[0]
-    return CDN.format(id=photo_id, w=w)
+    """Address of a theme photo or of a category's photo; unknown names get the crowd photo.
+    The local copy is used when it exists, otherwise the Unsplash CDN at width `w`."""
+    if name not in PHOTOS:
+        name = FALLBACK
+    local = os.path.join(current_app.static_folder, "photos", file_name(name))
+    if os.path.exists(local):
+        return url_for("static", filename="photos/" + file_name(name))
+    return CDN.format(id=PHOTOS[name][0], w=w)
 
 
 def photo_credits():
-    """(subject, photographer, page) for the credits list in the footer."""
+    """(subject, photographer, page) for the credits list."""
     return [(name, who, page) for name, (_, who, page) in PHOTOS.items()]
