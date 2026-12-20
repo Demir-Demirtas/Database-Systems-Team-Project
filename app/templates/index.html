@@ -21,7 +21,7 @@
 
     <p class="hm-hello">{{ greeting }}{% if session.full_name %}, {{ session.full_name.split(' ')[0] }}{% endif %}!</p>
     <h1 id="hm-title" class="hm-title">Find something to do this week.</h1>
-    <p class="hm-sub">Concerts, workshops, exhibitions, stand-up and more in {{ totals.cities }} cities.</p>
+    <p class="hm-sub">Concerts, workshops, exhibitions, stand-up and more{% if totals.cities %} in {{ totals.cities }} {{ 'city' if totals.cities == 1 else 'cities' }}{% else %} near you{% endif %}.</p>
 
     <form class="hm-search" action="{{ url_for('events.index') }}" method="get" role="search">
       <label class="visually-hidden" for="hm-q">What are you in the mood for?</label>
@@ -109,7 +109,7 @@
             <span class="hm-org-mark" aria-hidden="true">{{ o.organization_name[:1] }}</span>
             <span class="min-w-0">
               <span class="hm-org-name">{{ o.organization_name }}</span>
-              <span class="hm-org-meta">{{ '{:,}'.format(o.followers) }} followers, {{ o.upcoming_events }} upcoming</span>
+              <span class="hm-org-meta">{{ '{:,}'.format(o.followers) }} follower{{ '' if o.followers == 1 else 's' }}, {{ o.upcoming_events }} upcoming</span>
             </span>
           </a>
         </div>
