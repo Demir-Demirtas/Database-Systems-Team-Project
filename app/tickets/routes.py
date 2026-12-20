@@ -214,6 +214,7 @@ FROM events e
 JOIN venues v ON v.venue_id = e.venue_id
 WHERE e.event_id = %s AND e.organizer_id = %s"""
 
+# The check-in list: open for check-in now, then upcoming (nearest first), then ended (latest first).
 ORGANIZER_EVENTS = f"""SELECT e.event_id, e.title, e.start_time, e.end_time, v.name AS venue, v.city,
        CASE WHEN NOW() < e.start_time - INTERVAL {CHECKIN_OPENS_HOURS} HOUR THEN 'not_open'
             WHEN NOW() > e.end_time THEN 'closed'
@@ -229,7 +230,9 @@ ORGANIZER_EVENTS = f"""SELECT e.event_id, e.title, e.start_time, e.end_time, v.n
 FROM events e
 JOIN venues v ON v.venue_id = e.venue_id
 WHERE e.organizer_id = %s AND e.status = 'published'
-ORDER BY e.start_time DESC, e.event_id DESC
+ORDER BY FIELD(checkin_state, 'open', 'not_open', 'closed'),
+         CASE WHEN checkin_state <> 'closed' THEN e.start_time END,
+         e.end_time DESC, e.event_id
 LIMIT %s OFFSET %s"""
 
 # Q-T3 (Q-18): attendee list of the organizer's own event; only tickets of paid orders.

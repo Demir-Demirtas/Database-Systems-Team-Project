@@ -137,6 +137,9 @@
 /* ------------------------------------------------------------ buy page */
 .tk-total { font-weight: 600; font-variant-numeric: tabular-nums; }
 
+/* ------------------------------------------------------------ check-in list */
+.tk-open { box-shadow: inset .3rem 0 0 var(--tk-go); }
+
 /* ------------------------------------------------------------ check-in: door mode */
 .tk-door-form { max-width: 40rem; }
 .tk-door-input.form-control { flex: 1 1 14rem; min-width: 0; width: auto; }

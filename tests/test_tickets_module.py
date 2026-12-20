@@ -799,6 +799,24 @@ def test_checkin_rules(app, fx):
     assert "1 / 3" in page, "1 of the 3 valid tickets is in"
 
 
+def test_checkin_list_shows_open_events_first(app, fx):
+    """Open for check-in now, then upcoming (nearest first), then ended (latest first)."""
+    for title, start in (("Order far", "30 DAY"), ("Order near", "5 DAY"),
+                         ("Order long ago", "-9 DAY"), ("Order just ended", "-1 DAY")):
+        q(f"""INSERT INTO events (organizer_id, venue_id, category_id, title, start_time, end_time, status, created_at)
+              VALUES (10, 2, 1, %s, NOW() + INTERVAL {start}, NOW() + INTERVAL {start} + INTERVAL 1 HOUR,
+                      'published', NOW() - INTERVAL 20 DAY)""", (title,))
+    q("""INSERT INTO events (organizer_id, venue_id, category_id, title, start_time, end_time, status, created_at)
+         VALUES (10, 2, 1, 'Order open', NOW() + INTERVAL 1 HOUR, NOW() + INTERVAL 2 HOUR, 'published',
+                 NOW() - INTERVAL 20 DAY)""")
+    page = login(app, 10).get("/tickets/checkin").get_data(as_text=True)
+    expected = ["Open now", "Order open", "Upcoming", "Order near", "Order far",
+                "Ended", "Order just ended", "Order long ago"]
+    places = [page.find(f">{text}<") for text in expected]
+    assert -1 not in places, dict(zip(expected, places))
+    assert places == sorted(places), dict(zip(expected, places))
+
+
 def test_cancellation_rates_for_organizer(app):
     page = login(app, 4).get("/tickets/checkin").get_data(as_text=True)
     assert "Cancellations" in page and "10.0 %" in page and "₺300.00" in page
