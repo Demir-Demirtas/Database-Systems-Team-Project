@@ -153,8 +153,45 @@
   .tk-ticket { break-inside: avoid; border: 1px solid var(--tk-line); }
 }
 
-/* ------------------------------------------------------------ buy page */
-.tk-total { font-weight: 600; font-variant-numeric: tabular-nums; }
+/* ------------------------------------------------------------ buy page: one row per ticket type */
+.tk-buy { max-width: 52rem; }
+.tk-types { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .6rem; }
+.tk-type {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem 10rem 5.5rem;
+  gap: .25rem 1rem;
+  align-items: center;
+  padding: .9rem 1.1rem;
+  background: #fff;
+  border: 1px solid var(--dm-line);
+  border-radius: 1rem;
+}
+.tk-type.is-off { background: transparent; }
+.tk-type-name { font-weight: 700; color: var(--tk-ink); overflow-wrap: anywhere; }
+.tk-type-sales { font-size: .875rem; color: var(--bs-secondary-color); }
+.tk-type-price { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.tk-type-left { font-size: .875rem; text-align: right; font-variant-numeric: tabular-nums; }
+
+.tk-checkout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem 1.5rem;
+  padding: 1.1rem;
+  background: var(--dm-paper);
+  border: 1px solid var(--dm-line);
+  border-radius: 1rem;
+}
+.tk-pay { flex: 0 1 15rem; }
+.tk-total { flex: 1 1 10rem; padding-bottom: .4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 575.98px) {
+  .tk-type { grid-template-columns: minmax(0, 1fr) 5.5rem; }
+  .tk-type-left { grid-area: 2 / 1; text-align: left; }
+  .tk-type-qty { grid-area: 2 / 2; }
+  .tk-pay, .tk-total, .tk-checkout .btn, .tk-door-form .btn { flex: 1 1 100%; }
+  .tk-total { padding-bottom: 0; }
+}
 
 /* ------------------------------------------------------------ check-in list */
 .tk-open { box-shadow: inset .3rem 0 0 var(--tk-go); }
