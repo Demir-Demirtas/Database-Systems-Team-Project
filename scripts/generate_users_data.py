@@ -20,6 +20,7 @@ Rules kept for every row (the same ones the schema and the application enforce):
 - deleted accounts are anonymized like the application does (deleted-<id>@deleted.invalid,
   'Deleted user', inactive, role attendee); a few accounts are only deactivated
 - applications are numbered 1, 2, ... per user; at most one pending application per user;
+  users who signed up in the last 45 days have only pending applications (not reviewed yet);
   applied_at >= created_at; reviewed_at >= applied_at; the reviewer is an admin, never the applicant
 - an organizer profile exists only for an approved user; approved_at is the review time of the
   approving application; organization names are unique; revoked profiles belong to attendees
@@ -187,6 +188,21 @@ def build(rnd):
                                  approved=approved_at, revoked=revoked))
             if not revoked:
                 u["role"] = "organizer"
+
+    # Recent sign-ups (last 45 days) apply too, but their applications are still waiting for review:
+    # none is approved yet, so no profile is created and no role changes. This runs after everything
+    # above, so the rows above (and the files generated from them) stay exactly the same.
+    recent = [u for u in users if u["role"] == "attendee" and u["active"]
+              and GENERATED_AT - timedelta(days=45) <= u["created"] <= GENERATED_AT - timedelta(days=1)]
+    for u in sorted(rnd.sample(recent, k=int(len(recent) * 0.05)), key=lambda x: x["id"]):
+        org, what = org_name()
+        site, phone = contact(org)
+        row = dict(user=u["id"], no=1, org=org, description=f"{what.capitalize()} in {org.split()[0]}.",
+                   site=site, phone=phone, status="pending",
+                   applied=random_time(rnd, u["created"] + timedelta(hours=2), GENERATED_AT - timedelta(hours=1)),
+                   reviewed=None, reviewer=None)
+        assert u["created"] <= row["applied"] <= GENERATED_AT
+        applications.append(row)
     return users, applications, profiles
 
 
