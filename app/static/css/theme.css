@@ -555,13 +555,13 @@ tr:nth-child(-n+3) .dm-rank { color: var(--dm-fuchsia); }
 /* ------------------------------------------------------------ organizer dashboard (social/dashboard.html) */
 .db-stat { height: 100%; padding: .9rem 1rem; border-radius: 1rem; background: #fff; border: 1px solid var(--dm-line); border-top: 4px solid var(--db-tone); }
 .db-stat-label { font-size: .8125rem; color: var(--bs-secondary-color); }
-.db-stat-value { font-family: var(--dm-display); font-weight: 800; font-size: 1.45rem; color: var(--dm-ink); line-height: 1.2; }
+.db-stat-value { font-family: var(--dm-display); font-weight: 800; font-size: clamp(1.1rem, .8rem + 1.6vw, 1.45rem); color: var(--dm-ink); line-height: 1.2; overflow-wrap: anywhere; }
 .db-fuchsia { --db-tone: var(--dm-fuchsia); }
 .db-ink { --db-tone: var(--dm-ink-3); }
 .db-teal { --db-tone: var(--dm-teal); }
 .db-marigold { --db-tone: var(--dm-marigold); }
 .db-saved { border-color: var(--dm-marigold); background: #fffaf0; }
-.db-saved-list { list-style: none; margin: 0; padding: .25rem 1rem 1rem; display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); }
+.db-saved-list { list-style: none; margin: 0; padding: .25rem 1rem 1rem; display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); }
 .db-saved-list li { display: flex; flex-direction: column; padding: .8rem .9rem; border-radius: .9rem; background: #fff; border: 1px solid #f6e2b8; }
 .db-saved-title a { color: var(--dm-ink); font-weight: 700; text-decoration: none; }
 .db-saved-title a:hover { color: var(--dm-fuchsia-dark); text-decoration: underline; }
@@ -573,7 +573,8 @@ tr:nth-child(-n+3) .dm-rank { color: var(--dm-fuchsia); }
 .db-more[open] > summary { display: none; }
 
 .db-events { display: grid; gap: .6rem; }
-.db-event { background: #fff; border: 1px solid var(--dm-line); border-radius: 1rem; }
+.db-event { background: #fff; border: 1px solid var(--dm-line); border-radius: 1rem; overflow: hidden; }
+.db-event summary:focus-visible { outline-offset: -3px; }
 .db-event[open] { border-color: #ecb6d6; box-shadow: 0 .5rem 1.5rem -1rem rgba(120, 50, 40, .35); }
 .db-event summary {
   display: flex;
@@ -678,3 +679,6 @@ tr:nth-child(-n+3) .dm-rank { color: var(--dm-fuchsia); }
   box-shadow: 0 .2rem .5rem rgba(0, 0, 0, .2);
 }
 .col:nth-child(-n+3) .dm-ocard-rank { background: var(--dm-marigold); color: var(--dm-ink); }
+
+/* Long names without spaces (a 100-character title, a URL) wrap instead of widening the cards. */
+.hm-card-title, .dm-ecard-title, .ev-title, .db-event-title, .dm-ocard-name, .hm-org-name, .db-saved-title, .dm-head h1 { overflow-wrap: anywhere; }

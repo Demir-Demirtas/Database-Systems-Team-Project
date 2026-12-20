@@ -74,6 +74,7 @@
         </summary>
         <div class="db-types">
           {% if ev.types %}
+          <div class="table-responsive">
           <table class="table table-sm align-middle mb-0">
             <thead>
               <tr>
@@ -95,6 +96,7 @@
               {% endfor %}
             </tbody>
           </table>
+          </div>
           {% else %}
             <p class="small text-body-secondary mb-0">No ticket types yet.</p>
           {% endif %}
