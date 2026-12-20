@@ -1,14 +1,18 @@
 {% extends "base.html" %}
 {% from "social/_macros.html" import favorite_button, follow_button, event_title, pager with context %}
+{% from "_theme.html" import when, page_head, event_card with context %}
 {% block title %}{{ profile.organization_name }}{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-  <div>
+<div class="dm-profile dm-head-photo d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4" style="--dm-photo: url('{{ photo_url('Festival', 1400) }}')">
+  <div class="dm-row align-items-center">
+    <span class="dm-mark dm-mark-lg" aria-hidden="true">{{ profile.organization_name[:1] }}</span>
+    <div class="min-w-0">
     <h1 class="h3 mb-1">{{ profile.organization_name }}</h1>
     <div class="text-body-secondary">
       <strong>{{ profile.followers }}</strong> follower{{ '' if profile.followers == 1 else 's' }}
       · organizer since {{ profile.approved_at|social_dt('%B %Y') }}
       {% if profile.website and profile.website.lower().startswith(('http://', 'https://')) %}· <a href="{{ profile.website }}" rel="nofollow noopener noreferrer" target="_blank">Website</a>{% endif %}
+    </div>
     </div>
   </div>
   <div>
@@ -22,23 +26,22 @@
   </div>
 </div>
 
-{% if profile.description %}<p style="white-space: pre-line">{{ profile.description }}</p>{% endif %}
+{% if profile.description %}<p class="dm-lede" style="white-space: pre-line">{{ profile.description }}</p>{% endif %}
 
-<h2 class="h5 mt-4">Upcoming events</h2>
+<h2 class="h5 mt-4 mb-3">Upcoming events</h2>
 {% if events %}
-  <ul class="list-group">
+  <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-3 g-3">
     {% for e in events %}
-      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div class="min-w-0">
-          {{ event_title(e) }}
-          <div class="small text-body-secondary">{{ e.start_time|social_dt }} · {{ e.venue }}, {{ e.city }} · {{ e.category }}</div>
-        </div>
-        {{ favorite_button(e.event_id, e.event_id in saved) }}
-      </li>
+      <div class="col">
+        {% call event_card(e, social_event_url(e.event_id)) %}
+          <span></span>
+          {{ favorite_button(e.event_id, e.event_id in saved) }}
+        {% endcall %}
+      </div>
     {% endfor %}
-  </ul>
+  </div>
   {{ pager('social.organizer', page, has_next, organizer_id=profile.organizer_id) }}
 {% else %}
-  <p class="text-body-secondary">No upcoming events right now.</p>
+  <div class="dm-empty"><p>No upcoming events right now. Follow this organizer to see new events in your feed.</p></div>
 {% endif %}
 {% endblock %}

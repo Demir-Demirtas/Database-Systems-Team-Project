@@ -1,0 +1,291 @@
+/* Home page (owner: Demir Demirtaş). A warm welcome: a photo of a crowd at a concert, a greeting and one
+   search box; then this week's most popular events, photo tiles per category and organizers. */
+
+/* ------------------------------------------------------------ hero */
+.hm-hero {
+  position: relative;
+  isolation: isolate;
+  color: #fff;
+  padding: 3rem 0 3.5rem;
+  background: #3a1d3f;
+  overflow: hidden;
+}
+.hm-hero::before {             /* the photo */
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: var(--hm-photo) center 35% / cover no-repeat;
+}
+.hm-hero::after {              /* warm sunset tint so the text stays readable */
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, rgba(42, 18, 52, .92) 0%, rgba(58, 22, 60, .78) 45%, rgba(194, 24, 122, .35) 100%),
+    linear-gradient(0deg, rgba(255, 140, 60, .28), rgba(255, 140, 60, 0) 55%);
+}
+
+.hm-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem .75rem;
+  max-width: 52rem;
+  margin-bottom: 1.75rem;
+  padding: .55rem .6rem .55rem .9rem;
+  border-radius: 50rem;
+  background: rgba(255, 255, 255, .14);
+  border: 1px solid rgba(255, 255, 255, .25);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  text-decoration: none;
+  font-size: .95rem;
+}
+.hm-next:hover { background: rgba(255, 255, 255, .22); color: #fff; }
+.hm-next-go {
+  margin-left: auto;
+  padding: .3rem .85rem;
+  border-radius: 50rem;
+  background: var(--dm-marigold);
+  color: var(--dm-ink);
+  font-weight: 700;
+  font-size: .85rem;
+}
+
+.hm-hello {
+  font-family: var(--dm-display);
+  font-weight: 700;
+  font-size: 1.15rem;
+  color: var(--dm-marigold);
+  margin-bottom: .25rem;
+}
+.hm-title {
+  color: #fff;
+  font-size: clamp(2.4rem, 1.5rem + 3.6vw, 4.25rem);
+  font-weight: 800;
+  font-stretch: 80%;
+  line-height: 1;
+  letter-spacing: -.02em;
+  margin-bottom: .75rem;
+  max-width: 14ch;
+  text-shadow: 0 2px 24px rgba(20, 6, 26, .35);
+}
+.hm-sub { font-size: 1.125rem; color: rgba(255, 255, 255, .88); margin-bottom: 1.75rem; max-width: 34rem; }
+
+.hm-search {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: .5rem;
+  max-width: 54rem;
+  padding: .5rem;
+  border-radius: 1.25rem;
+  background: rgba(255, 255, 255, .16);
+  backdrop-filter: blur(8px);
+}
+@media (min-width: 768px) {
+  .hm-search { grid-template-columns: minmax(0, 1fr) 12rem auto; border-radius: 50rem; }
+  .hm-search .form-control { border-radius: 50rem 1rem 1rem 50rem; }
+  .hm-search .btn { border-radius: 1rem 50rem 50rem 1rem; padding-inline: 1.6rem; }
+}
+.hm-search .form-control, .hm-search .form-select { border: 0; }
+.hm-quick { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.hm-quick a {
+  padding: .4rem .95rem;
+  border-radius: 50rem;
+  background: rgba(255, 255, 255, .14);
+  border: 1px solid rgba(255, 255, 255, .3);
+  color: #fff;
+  font-weight: 600;
+  font-size: .9rem;
+  text-decoration: none;
+}
+.hm-quick a:hover { background: #fff; color: var(--dm-ink); }
+
+/* ------------------------------------------------------------ sections */
+.hm-body { padding-top: 2.75rem; padding-bottom: 3rem; }
+.hm-section { margin-bottom: 3.25rem; }
+.hm-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+  margin-bottom: 1.1rem;
+}
+.hm-section-head h2 { font-size: clamp(1.45rem, 1.15rem + 1vw, 1.95rem); margin: 0; }
+.hm-section-head a { font-weight: 600; }
+
+/* Category photo tiles */
+.hm-cats {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+@media (min-width: 768px) { .hm-cats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; } }
+@media (min-width: 1200px) { .hm-cats { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.hm-cats a {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  aspect-ratio: 4 / 5;
+  padding: .85rem;
+  border-radius: 1.1rem;
+  overflow: hidden;
+  color: #fff;
+  text-decoration: none;
+  background: linear-gradient(160deg, #f29a5c, #c2187a);
+  isolation: isolate;
+}
+.hm-cats img {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform .35s ease;
+}
+.hm-cats a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(0deg, rgba(42, 18, 52, .85) 0%, rgba(42, 18, 52, .15) 55%, rgba(42, 18, 52, 0) 100%);
+}
+.hm-cats a:hover img { transform: scale(1.06); }
+.hm-cats a:focus-visible { outline-offset: 3px; }
+.hm-cat-name { font-family: var(--dm-display); font-weight: 800; font-size: 1.2rem; line-height: 1.1; }
+.hm-cat-count { font-size: .8rem; color: rgba(255, 255, 255, .82); }
+
+/* Starting soon: photo cards */
+.hm-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: 1.1rem;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid var(--dm-line);
+  color: inherit;
+  text-decoration: none;
+  box-shadow: 0 .5rem 1.5rem -1rem rgba(120, 50, 40, .35);
+  transition: box-shadow .2s, transform .2s;
+}
+.hm-card:hover { color: inherit; transform: translateY(-3px); box-shadow: 0 1rem 2rem -1rem rgba(120, 50, 40, .45); }
+.hm-card:hover .hm-card-title { color: var(--dm-fuchsia-dark); }
+.hm-card-photo {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  background: linear-gradient(160deg, #f29a5c, #c2187a);
+}
+.hm-card-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }  /* every card photo is exactly 16:9 */
+.hm-card-date {
+  position: absolute;
+  left: .8rem;
+  top: .8rem;
+  width: 3.2rem;
+  padding-bottom: .2rem;
+  border-radius: .7rem;
+  overflow: hidden;
+  background: #fff;
+  text-align: center;
+  font-family: var(--dm-display);
+  font-weight: 800;
+  font-size: 1.45rem;
+  line-height: 1.15;
+  color: var(--dm-ink);
+  box-shadow: 0 .25rem .75rem rgba(0, 0, 0, .2);
+}
+.hm-card-date b { display: block; background: var(--dm-fuchsia); color: #fff; font-size: .68rem; padding: .2rem 0; margin-bottom: .1rem; }
+.hm-card-cat {
+  position: absolute;
+  right: .8rem;
+  bottom: .8rem;
+  padding: .2rem .65rem;
+  border-radius: 50rem;
+  background: rgba(255, 255, 255, .92);
+  color: var(--dm-ink);
+  font-size: .78rem;
+  font-weight: 700;
+}
+.hm-card-body { display: flex; flex-direction: column; flex: 1; padding: 1rem 1.1rem 1.1rem; }
+.hm-card-title { font-family: var(--dm-display); font-weight: 700; font-size: 1.15rem; line-height: 1.25; margin-bottom: .3rem; color: var(--dm-ink); }
+.hm-card-meta { font-size: .875rem; color: var(--bs-secondary-color); }
+.hm-card-foot { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-top: auto; padding-top: .8rem; }
+.hm-card-org { font-size: .8125rem; color: var(--bs-secondary-color); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-card-price { font-weight: 700; color: var(--dm-ink); white-space: nowrap; }
+.hm-card-going { align-self: flex-start; margin-top: .45rem; padding: .1rem .55rem; border-radius: 50rem; background: var(--dm-paper); color: var(--dm-fuchsia-dark); font-size: .78rem; font-weight: 700; }
+
+/* Organizers */
+.hm-org {
+  display: flex;
+  gap: .8rem;
+  align-items: center;
+  height: 100%;
+  padding: 1rem;
+  background: #fff;
+  border: 1px solid var(--dm-line);
+  border-radius: 1.1rem;
+  color: inherit;
+  text-decoration: none;
+}
+.hm-org:hover { border-color: var(--dm-fuchsia); color: inherit; }
+.hm-org:hover .hm-org-name { color: var(--dm-fuchsia-dark); }
+.hm-org-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.9rem; height: 2.9rem;
+  border-radius: 50%;
+  background: var(--dm-fuchsia);
+  color: #fff;
+  font-family: var(--dm-display);
+  font-weight: 800;
+  font-size: 1.3rem;
+}
+.col:nth-child(2) .hm-org-mark { background: var(--dm-teal); }
+.col:nth-child(3) .hm-org-mark { background: var(--dm-marigold); color: var(--dm-ink); }
+.col:nth-child(4) .hm-org-mark { background: #f2804a; }
+.hm-org-name { display: block; font-weight: 700; line-height: 1.25; }
+.hm-org-meta { display: block; font-size: .8125rem; color: var(--bs-secondary-color); }
+
+/* Call to action with a festival photo */
+.hm-cta {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding: 2.5rem 2rem;
+  border-radius: 1.5rem;
+  background: #3a1d3f;
+  color: rgba(255, 255, 255, .88);
+}
+.hm-cta::before { content: ""; position: absolute; inset: 0; z-index: -2; background: var(--hm-photo) center 60% / cover no-repeat; }
+.hm-cta::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(42, 18, 52, .9), rgba(194, 24, 122, .55)); }
+.hm-cta h2 { color: #fff; font-size: 1.9rem; margin-bottom: .35rem; }
+.hm-cta p { margin: 0; max-width: 38rem; }
+.hm-cta .btn-outline-light { --bs-btn-hover-color: var(--dm-ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hm-cats a:hover img, .hm-card:hover { transform: none; }
+}
+
+
+
+/* Phones: the next-event strip becomes a small card with a full-width button. */
+@media (max-width: 575.98px) {
+  .hm-next { flex-direction: column; align-items: stretch; gap: .5rem; border-radius: 1rem; padding: .75rem .9rem; }
+  .hm-next-icon { display: none; }
+  .hm-next-go { margin-left: 0; text-align: center; padding: .45rem .85rem; }
+}

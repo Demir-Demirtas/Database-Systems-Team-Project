@@ -4,25 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Events{% endblock %} · Data Menders</title>
+  <meta name="theme-color" content="#2a1a3e">
+  <link rel="preload" href="{{ url_for('static', filename='fonts/bricolage-grotesque-latin-standard-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ url_for('static', filename='fonts/figtree-latin-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="{{ url_for('static', filename='css/theme.css') }}" rel="stylesheet">
   <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+  {% block head %}{% endblock %}
 </head>
-<body class="d-flex flex-column min-vh-100">
-  <nav class="navbar navbar-expand-md navbar-dark bg-dark">
+<body class="d-flex flex-column min-vh-100" style="--dm-crowd: url('{{ photo_url('crowd', 900) }}')">
+  <a class="visually-hidden-focusable position-absolute top-0 start-0 m-2 btn btn-warning" href="#main">Skip to content</a>
+  {% set ep = request.endpoint or '' %}
+  <nav class="navbar navbar-expand-lg navbar-light dm-nav" aria-label="Main">
     <div class="container">
-      <a class="navbar-brand" href="{{ url_for('main.index') }}">Local Events</a>
+      <a class="navbar-brand dm-brand" href="{{ url_for('main.index') }}">
+        <svg width="30" height="22" viewBox="0 0 30 22" aria-hidden="true">
+          <path d="M3 0h24a3 3 0 0 1 3 3v4.5a3.5 3.5 0 0 0 0 7V19a3 3 0 0 1-3 3H3a3 3 0 0 1-3-3v-4.5a3.5 3.5 0 0 0 0-7V3a3 3 0 0 1 3-3Z" fill="#ffb627"/>
+          <path d="M15 5.2l1.5 3.9 4.1.2-3.2 2.6 1.1 4-3.5-2.3-3.5 2.3 1.1-4-3.2-2.6 4.1-.2Z" fill="#2a1a3e"/>
+        </svg>
+        Local Events
+      </a>
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#nav"
               aria-controls="nav" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
       </button>
       <div class="collapse navbar-collapse" id="nav">
         <ul class="navbar-nav me-auto">
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('events.index') }}">Events</a></li>
-          <li class="nav-item"><a class="nav-link {{ 'active' if request.endpoint == 'auth.organizers' }}" href="{{ url_for('auth.organizers') }}">Organizers</a></li>
+          <li class="nav-item"><a class="nav-link {{ 'active' if ep in ('events.index', 'events.detail') }}" href="{{ url_for('events.index') }}">Events</a></li>
+          <li class="nav-item"><a class="nav-link {{ 'active' if ep in ('auth.organizers', 'social.organizer') }}" href="{{ url_for('auth.organizers') }}">Organizers</a></li>
           {% if session.user_id %}
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('tickets.index') }}">My Tickets</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if ep in ('tickets.index', 'tickets.order', 'tickets.buy') }}" href="{{ url_for('tickets.index') }}">My Tickets</a></li>
             <li class="nav-item dropdown">
-              <a class="nav-link dropdown-toggle {{ 'active' if request.blueprint == 'social' and request.endpoint != 'social.dashboard' }}"
+              <a class="nav-link dropdown-toggle {{ 'active' if request.blueprint == 'social' and ep not in ('social.dashboard', 'social.organizer') }}"
                  href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false">My social</a>
               <ul class="dropdown-menu">
                 <li><a class="dropdown-item" href="{{ url_for('social.feed') }}">Feed</a></li>
@@ -31,46 +44,76 @@
               </ul>
             </li>
           {% endif %}
-          {% if session.role == 'attendee' %}
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.organizer_apply') }}">Become an organizer</a></li>
-          {% endif %}
           {% if session.role == 'organizer' %}
-            <li class="nav-item"><a class="nav-link {{ 'active' if request.endpoint == 'social.dashboard' }}" href="{{ url_for('social.dashboard') }}">Dashboard</a></li>
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('admin.venues') }}">My Venues</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if ep in ('events.mine', 'events.create', 'events.edit', 'events.ticket_types') or ep.startswith('tickets.checkin') }}" href="{{ url_for('events.mine') }}">My events</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'social.dashboard' }}" href="{{ url_for('social.dashboard') }}">Dashboard</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if request.blueprint == 'admin' }}" href="{{ url_for('admin.venues') }}">My Venues</a></li>
           {% endif %}
           {% if session.role == 'admin' %}
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('admin.index') }}">Admin</a></li>
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.applications') }}">Applications</a></li>
-            <li class="nav-item"><a class="nav-link {{ 'active' if request.endpoint == 'auth.statistics' }}" href="{{ url_for('auth.statistics') }}">Statistics</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if request.blueprint == 'admin' }}" href="{{ url_for('admin.index') }}">Admin</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'auth.applications' }}" href="{{ url_for('auth.applications') }}">Applications</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'auth.statistics' }}" href="{{ url_for('auth.statistics') }}">Statistics</a></li>
           {% endif %}
         </ul>
-        <ul class="navbar-nav">
+        <ul class="navbar-nav align-items-lg-center gap-lg-1">
+          {% if session.role == 'attendee' %}
+            <li class="nav-item"><a class="nav-link dm-cta my-1 my-lg-0 {{ 'active' if ep == 'auth.organizer_apply' }}" href="{{ url_for('auth.organizer_apply') }}">Become an organizer</a></li>
+          {% endif %}
           {% if session.user_id %}
-            <li class="nav-item"><a class="nav-link me-2" href="{{ url_for('auth.account') }}">{{ session.full_name }} ({{ session.role }})</a></li>
+            <li class="nav-item">
+              <a class="nav-link dm-me {{ 'active' if ep == 'auth.account' }}" href="{{ url_for('auth.account') }}" title="My account: {{ session.full_name }}">
+                <span class="dm-avatar" aria-hidden="true">{{ (session.full_name or '?')[:1]|upper }}</span>
+                <span class="text-nowrap">{{ (session.full_name or "").split(" ")[0] }} <span class="dm-role">({{ session.role }})</span></span>
+              </a>
+            </li>
             <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.logout') }}">Log out</a></li>
           {% else %}
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.login') }}">Log in</a></li>
-            <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.register') }}">Register</a></li>
+            <li class="nav-item"><a class="nav-link {{ 'active' if ep == 'auth.login' }}" href="{{ url_for('auth.login') }}">Log in</a></li>
+            <li class="nav-item"><a class="nav-link dm-cta {{ 'active' if ep == 'auth.register' }}" href="{{ url_for('auth.register') }}">Register</a></li>
           {% endif %}
         </ul>
       </div>
     </div>
   </nav>
 
-  <main class="container py-4 flex-grow-1">
+  <main id="main" class="{{ 'dm-main' if full_bleed else 'container py-4' }} flex-grow-1">
     {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+      <div class="{{ 'container pt-3' if full_bleed }}">
       {% for category, message in messages %}
         <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
           {{ message }}
           <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
       {% endfor %}
+      </div>
+      {% endif %}
     {% endwith %}
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="py-3 border-top text-center text-body-secondary small">
-    BBF 302E Term Project · Data Menders
+  <footer class="dm-footer py-4 py-lg-5">
+    <div class="container">
+      <div class="row g-4">
+        <div class="col-md-5">
+          <div class="dm-brand mb-2">Local Events</div>
+          <p class="mb-0">Concerts, workshops, exhibitions, stand-up shows and festivals near you, with tickets in one place.</p>
+        </div>
+        <div class="col-6 col-md-3">
+          <h2>Explore</h2>
+          <ul>
+            <li><a href="{{ url_for('events.index') }}">All events</a></li>
+            <li><a href="{{ url_for('auth.organizers') }}">Organizers</a></li>
+            {% if session.user_id %}<li><a href="{{ url_for('tickets.index') }}">My tickets</a></li>{% else %}<li><a href="{{ url_for('auth.register') }}">Create an account</a></li>{% endif %}
+          </ul>
+        </div>
+        <div class="col-6 col-md-4">
+          <h2>BBF 302E Term Project</h2>
+          <p class="dm-team mb-0">Built by Data Menders: Demir Demirtaş, Ufuk Talha Can Güngör, Mustafa Kerem Erten, Salih Yiğit Dönmez and Bünyamin Tokdemir.</p>
+          <p class="dm-team mt-2 mb-0">Photos from <a href="https://unsplash.com" rel="noopener" target="_blank">Unsplash</a>, free under the Unsplash License. Event photos show the event's category.</p>
+        </div>
+      </div>
+    </div>
   </footer>
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 </body>

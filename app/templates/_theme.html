@@ -1,0 +1,58 @@
+{# Shared pieces of the Data Menders theme (owner: Demir Demirtaş). Styles are in static/css/theme.css. #}
+
+{# A small date stub for event rows: month over day. Greyed out for past events. #}
+{% macro when(dt, past=false) -%}
+  <span class="dm-when{{ ' dm-past' if past }}" aria-hidden="true"><b>{{ dt.strftime('%b') }}</b><span>{{ dt.day }}</span></span>
+{%- endmacro %}
+
+{# Page title with one line that says what the page is for; with a photo name it sits on a photo band. #}
+{% macro page_head(title, text=none, photo=none) -%}
+  <div class="dm-head{{ ' dm-head-photo' if photo }}"{% if photo %} style="--dm-photo: url('{{ photo_url(photo, 1400) }}')"{% endif %}>
+    <h1>{{ title }}</h1>
+    {% if text %}<p>{{ text }}</p>{% endif %}
+  </div>
+{%- endmacro %}
+
+{# The left half of the log-in and register cards. #}
+{% macro auth_side(heading) -%}
+  <aside class="dm-auth-side">
+    <h2>{{ heading }}</h2>
+    <p class="mb-0">Concerts, workshops, exhibitions, stand-up shows and festivals near you.</p>
+    <ul>
+      <li>Buy up to 10 tickets per event and show them at the door.</li>
+      <li>Save events for later and follow the organizers you like.</li>
+      <li>Run events yourself after an administrator approves your application.</li>
+    </ul>
+  </aside>
+{%- endmacro %}
+
+{# A photo card for one event (feed, recommendations, organizer pages). `link` may be none when the event
+   page is not public any more. The block passed with {% call %} fills the bottom row (buttons, links). #}
+{% macro event_card(e, link, past=false) -%}
+  <article class="dm-ecard{{ ' dm-ecard-past' if past }}">
+    <div class="dm-ecard-photo">
+      <img src="{{ photo_url(e.category, 640) }}" alt="" loading="lazy">
+      <span class="dm-ecard-date" aria-hidden="true"><b>{{ e.start_time.strftime('%b') }}</b>{{ e.start_time.day }}</span>
+      {% if e.category %}<span class="dm-ecard-cat">{{ e.category }}</span>{% endif %}
+    </div>
+    <div class="dm-ecard-body">
+      <h3 class="dm-ecard-title">{% if link %}<a href="{{ link }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</h3>
+      <div class="dm-ecard-meta">{{ e.start_time.strftime('%a %d %b %Y, %H:%M') }}</div>
+      <div class="dm-ecard-meta">{{ e.venue }}, {{ e.city }}</div>
+      <div class="dm-ecard-foot">{{ caller() if caller }}</div>
+    </div>
+  </article>
+{%- endmacro %}
+
+{# A card for one organizer: initial mark, name, numbers; the {% call %} block adds a button. #}
+{% macro organizer_card(name, link, lines, rank=none) -%}
+  <article class="dm-ocard">
+    {% if rank %}<span class="dm-ocard-rank" aria-label="Rank {{ rank }}">{{ rank }}</span>{% endif %}
+    <span class="dm-ocard-mark" aria-hidden="true">{{ name[:1] }}</span>
+    <div class="min-w-0 flex-grow-1">
+      <h3 class="dm-ocard-name">{% if link %}<a href="{{ link }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</h3>
+      {% for line in lines if line %}<div class="dm-ocard-meta">{{ line }}</div>{% endfor %}
+    </div>
+    {% if caller %}<div class="dm-ocard-action">{{ caller() }}</div>{% endif %}
+  </article>
+{%- endmacro %}

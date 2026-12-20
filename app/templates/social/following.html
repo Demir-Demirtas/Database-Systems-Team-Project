@@ -1,48 +1,42 @@
 {% extends "base.html" %}
 {% from "social/_macros.html" import follow_button, pager, social_tabs with context %}
+{% from "_theme.html" import when, page_head, organizer_card with context %}
 {% block title %}Following{% endblock %}
 {% block content %}
-<h1 class="h3 mb-3">Organizers you follow</h1>
+{{ page_head("Organizers you follow", "Their upcoming events appear in your feed.", "Networking") }}
 {{ social_tabs('social.following') }}
 
 {% if rows %}
-  <ul class="list-group">
+  <div class="row row-cols-1 row-cols-md-2 g-3">
     {% for o in rows %}
-      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div>
-          {% if o.organizer_available %}
-            <a class="fw-semibold" href="{{ url_for('social.organizer', organizer_id=o.organizer_id) }}">{{ o.organization_name }}</a>
-          {% else %}
-            <span class="fw-semibold">{{ o.organization_name }}</span>
-            <span class="badge text-bg-warning ms-1">Currently unavailable</span>
-          {% endif %}
-          <div class="small text-body-secondary">
-            {{ o.upcoming_events }} upcoming event{{ '' if o.upcoming_events == 1 else 's' }} · following since {{ o.followed_at|social_dt('%d %b %Y') }}
-          </div>
-        </div>
-        {{ follow_button(o.organizer_id, true) }}
-      </li>
+      <div class="col">
+        {% set lines = [o.upcoming_events ~ ' upcoming event' ~ ('' if o.upcoming_events == 1 else 's'),
+                        'Following since ' ~ o.followed_at|social_dt('%d %b %Y'),
+                        none if o.organizer_available else 'Currently unavailable'] %}
+        {% call organizer_card(o.organization_name, url_for('social.organizer', organizer_id=o.organizer_id) if o.organizer_available else none, lines) %}
+          {{ follow_button(o.organizer_id, true) }}
+        {% endcall %}
+      </div>
     {% endfor %}
-  </ul>
+  </div>
   {{ pager('social.following', page, has_next) }}
 {% elif page == 1 %}
-  <div class="alert alert-light border">You do not follow any organizers yet. Follow one below to see their events in your feed.</div>
+  <div class="dm-empty">You do not follow any organizers yet. Follow one below to see their events in your feed.</div>
 {% else %}
   <p class="text-body-secondary">No more organizers. <a href="{{ url_for('social.following') }}">Back to the first page</a></p>
 {% endif %}
 
 {% if suggestions %}
-  <h2 class="h5 mt-4">Organizers you may like</h2>
-  <ul class="list-group">
+  <h2 class="h5 mt-4 mb-3">Organizers you may like</h2>
+  <div class="row row-cols-1 row-cols-md-2 g-3">
     {% for o in suggestions %}
-      <li class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div>
-          <a class="fw-semibold" href="{{ url_for('social.organizer', organizer_id=o.organizer_id) }}">{{ o.organization_name }}</a>
-          <div class="small text-body-secondary">{{ o.followers }} follower{{ '' if o.followers == 1 else 's' }} · {{ o.upcoming_events }} upcoming event{{ '' if o.upcoming_events == 1 else 's' }}</div>
-        </div>
-        {{ follow_button(o.organizer_id, false) }}
-      </li>
+      <div class="col">
+        {% set lines = [o.followers ~ ' follower' ~ ('' if o.followers == 1 else 's') ~ ', ' ~ o.upcoming_events ~ ' upcoming event' ~ ('' if o.upcoming_events == 1 else 's')] %}
+        {% call organizer_card(o.organization_name, url_for('social.organizer', organizer_id=o.organizer_id), lines) %}
+          {{ follow_button(o.organizer_id, false) }}
+        {% endcall %}
+      </div>
     {% endfor %}
-  </ul>
+  </div>
 {% endif %}
 {% endblock %}

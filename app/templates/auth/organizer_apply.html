@@ -3,7 +3,7 @@
 {% block content %}
 <div class="row justify-content-center">
   <div class="col-lg-8">
-    <h1 class="h3 mb-3">Become an organizer</h1>
+    <div class="dm-head dm-head-photo" style="--dm-photo: url('{{ photo_url('Workshop', 1400) }}')"><h1>Become an organizer</h1><p>Tell us about your organization. An administrator reviews the application; once approved you can add venues and publish events.</p></div>
     {% if session.role == 'organizer' %}
       <div class="alert alert-success">You are already an organizer.</div>
     {% elif session.role == 'admin' %}
