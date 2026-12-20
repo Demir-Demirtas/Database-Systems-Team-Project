@@ -115,6 +115,8 @@ ORDER BY e.event_id;
 -- For the organizer's upcoming published events: how many active users saved the event, how many of
 -- them already hold a paid ticket for it, how many do not, and the conversion rate.
 -- Derived table with a correlated EXISTS on two columns (same event, same user), GROUP BY, HAVING.
+-- The derived table reads only the favorites of this organizer's events, so the EXISTS is not run
+-- for every favorite in the database (about 1 s on the full demo data without that filter).
 SELECT e.event_id, e.title, e.start_time,
        COUNT(*)                                        AS savers,
        SUM(s.has_ticket)                               AS savers_with_ticket,
@@ -128,7 +130,9 @@ JOIN (SELECT f.event_id, f.user_id,
                      JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                      WHERE tt.event_id = f.event_id AND o.user_id = f.user_id) AS has_ticket
       FROM favorites f
-      JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE) s ON s.event_id = e.event_id
+      JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE
+      JOIN events fe ON fe.event_id = f.event_id
+      WHERE fe.organizer_id = @org_id) s ON s.event_id = e.event_id
 WHERE e.organizer_id = @org_id AND e.status = 'published' AND e.start_time > NOW()
 GROUP BY e.event_id, e.title, e.start_time
 HAVING savers_without_ticket > 0

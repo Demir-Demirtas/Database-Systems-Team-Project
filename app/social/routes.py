@@ -142,7 +142,9 @@ ORDER BY e.event_id"""
 
 # Q-S6 (Q-25): saved but not bought — upcoming events whose active savers hold no paid ticket for them.
 # The correlated EXISTS marks each favorite as converted or not; grouping then gives savers,
-# savers with a ticket and the conversion rate per event.
+# savers with a ticket and the conversion rate per event. The derived table reads only the favorites
+# of this organizer's events: without that filter it ran the EXISTS for every favorite in the database
+# (about 1 s per dashboard on the full demo data instead of about 50 ms).
 Q_S6 = """SELECT e.event_id, e.title, e.start_time,
        COUNT(*)                                        AS savers,
        SUM(s.has_ticket)                               AS savers_with_ticket,
@@ -156,7 +158,9 @@ JOIN (SELECT f.event_id, f.user_id,
                      JOIN orders o ON o.order_id = t.order_id AND o.status = 'paid'
                      WHERE tt.event_id = f.event_id AND o.user_id = f.user_id) AS has_ticket
       FROM favorites f
-      JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE) s ON s.event_id = e.event_id
+      JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE
+      JOIN events fe ON fe.event_id = f.event_id
+      WHERE fe.organizer_id = %s) s ON s.event_id = e.event_id
 WHERE e.organizer_id = %s AND e.status = 'published' AND e.start_time > NOW()
 GROUP BY e.event_id, e.title, e.start_time
 HAVING savers_without_ticket > 0
@@ -465,6 +469,6 @@ def dashboard():
     followers = interest[0]["active_user_followers"] if interest else query(
         "SELECT COUNT(*) AS n FROM follows f JOIN users u ON u.user_id = f.user_id AND u.is_active = TRUE "
         "WHERE f.organizer_id = %s", (uid,), one=True)["n"]
-    saved_not_bought = query(Q_S6, (uid, PAGE_SIZE, 0))
+    saved_not_bought = query(Q_S6, (uid, uid, PAGE_SIZE, 0))
     return render_template("social/dashboard.html", profile=profile, events=events, totals=totals,
                            followers=followers, saved_not_bought=saved_not_bought)
