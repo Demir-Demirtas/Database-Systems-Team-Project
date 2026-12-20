@@ -26,7 +26,7 @@ class AdminAccounts(unittest.TestCase):
     def setUp(self):
         self.admin = self.app.test_client()
         self.assertEqual(self.admin.post('/auth/login', data={'email': 'admin@example.com', 'password': 'DemoPass123!'}).status_code, 302)
-        self.admin.get('/admin/users')
+        self.assertEqual(self.admin.get('/admin/categories/new').status_code, 200)
         with self.admin.session_transaction() as s:
             self.csrf = s['admin_csrf']
             self.admin_id = s['user_id']
