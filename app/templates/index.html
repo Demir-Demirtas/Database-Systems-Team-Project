@@ -3,7 +3,6 @@
 {% set full_bleed = true %}
 {% block title %}Home{% endblock %}
 {% block head %}
-  <link rel="preconnect" href="https://images.unsplash.com">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
 {% endblock %}
 {% block content %}
@@ -60,7 +59,7 @@
               <span class="hm-card-title">{{ e.title }}</span>
               <span class="hm-card-meta">{{ e.start_time.strftime('%a %d %b, %H:%M') }}</span>
               <span class="hm-card-meta">{{ e.venue }}, {{ e.city }}</span>
-              {% if e.sold %}<span class="hm-card-going">{{ e.sold }} going</span>{% endif %}
+              {% if e.sold %}<span class="hm-card-going">{{ e.sold }} ticket{{ '' if e.sold == 1 else 's' }} sold</span>{% endif %}
               <span class="hm-card-foot">
                 <span class="hm-card-org">{{ e.organization_name }}</span>
                 {% if e.open_types > 0 and e.min_price is not none %}
