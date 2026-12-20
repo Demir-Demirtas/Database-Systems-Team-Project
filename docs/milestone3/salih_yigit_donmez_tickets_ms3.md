@@ -138,7 +138,7 @@ What the data contains:
 - 1 – 4 tickets per order (11 × 1, 20 × 2, 7 × 3, 2 × 4); 4 orders mix two ticket types of the same event.
 - 5 events and 9 ticket types: event 10 (past, 20 tickets, 13 checked in) and events 11 – 14 (upcoming).
   The VIP type of event 11 is sold out (10 / 10), so the "Sold out" state can be shown.
-- Order times are from 2026-09-06 to 2026-11-29.
+- Order times are from 2026-09-08 to 2026-11-29.
 
 Consistency rules the data follows. Each is a separate test (`test_sample_data_rule`) and returns 0
 violating rows:

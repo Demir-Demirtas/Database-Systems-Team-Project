@@ -249,7 +249,7 @@ INSERT INTO ticket_types (ticket_type_id, event_id, name, price, quota, sales_st
 -- Ticket codes follow the rule in schema.sql (A-Z and 2-9, no O and I).
 
 INSERT INTO orders (order_id, user_id, payment_method, status, created_at, cancelled_at) VALUES
-(1, 2, 'credit_card', 'paid', '2026-09-06 09:52:00', NULL),
+(1, 2, 'credit_card', 'paid', '2026-09-08 09:52:00', NULL),
 (2, 11, 'debit_card', 'paid', '2026-10-04 19:37:00', NULL),
 (3, 12, 'credit_card', 'paid', '2026-10-11 07:46:00', NULL),
 (4, 13, 'debit_card', 'paid', '2026-10-06 17:39:00', NULL),

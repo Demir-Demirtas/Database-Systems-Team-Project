@@ -134903,3 +134903,7 @@ INSERT INTO tickets (ticket_id, order_id, ticket_type_id, ticket_code, checked_i
 (99707, 35040, 6921, 'RUEL2954FADB', '2026-11-19 21:11:00');
 
 COMMIT;
+
+-- Refresh the index statistics. Without this MySQL still expects the few rows of data.sql
+-- and reads the whole tickets table instead of using the indexes (NFR-05).
+ANALYZE TABLE users, organizer_profiles, venues, events, ticket_types, orders, tickets;
