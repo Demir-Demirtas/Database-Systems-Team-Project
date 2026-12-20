@@ -219,13 +219,13 @@ INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s);
 
 | order_id | user_id | payment_method | status | created_at | cancelled_at |
 |---|---|---|---|---|---|
-| 41 | 2 | credit_card | paid | 2026-12-19 18:02:33 | NULL |
+| 41 | 2 | credit_card | paid | 2026-12-20 22:53:53 | NULL |
 
 | ticket_id | order_id | ticket_type_id | ticket_code | checked_in_at |
 |---|---|---|---|---|
-| 81 | 41 | 21 | LSTG4V4VLMSS | NULL |
-| 82 | 41 | 21 | 4Z5S2A6RKGRV | NULL |
-| 83 | 41 | 22 | VZDRXK3VJUQ6 | NULL |
+| 81 | 41 | 21 | 7YPYKFCC55EQ | NULL |
+| 82 | 41 | 21 | TQQHLVQ8ZLWT | NULL |
+| 83 | 41 | 22 | G8GXZDBGXARC | NULL |
 
 | Seats left of event 11 | Before | After buying | After cancelling |
 |---|---|---|---|
@@ -282,8 +282,8 @@ start, so check-in was open.
 | Step | Message | `checked_in_at` in the database |
 |---|---|---|
 | Before | | NULL |
-| First scan | "E9JQRN5NA7KM: checked in. Ayşe Yılmaz, General." (1 row changed) | 2026-12-19 18:02:44 |
-| Second scan | "E9JQRN5NA7KM: already used at 19 Dec 2026, 18:02." (0 rows changed) | unchanged |
+| First scan | "DXSA2RX6CTHA: checked in. Ayşe Yılmaz, General." (1 row changed) | 2026-12-20 22:54:15 |
+| Second scan | "DXSA2RX6CTHA: already used at 20 Dec 2026, 22:54." (0 rows changed) | unchanged |
 | Code `ABC` | "That is not a ticket code: 12 characters, letters and the digits 2–9." | unchanged |
 | Unknown code | "ABCDEFGHJKLM: unknown code for this event." | unchanged |
 
@@ -309,7 +309,7 @@ WHERE o.order_id = %s AND o.user_id = %s AND o.status = 'paid'
 
 | order_id | user_id | payment_method | status | created_at | cancelled_at |
 |---|---|---|---|---|---|
-| 41 | 2 | credit_card | cancelled | 2026-12-19 18:02:33 | 2026-12-19 18:02:35 |
+| 41 | 2 | credit_card | cancelled | 2026-12-20 22:53:53 | 2026-12-20 22:53:59 |
 
 The three tickets are still stored, and the seats are for sale again (last column of the seats table
 above). No counter has to be updated, because only tickets of paid orders count as sold.
@@ -473,7 +473,7 @@ Output for organizer 9:
 | Pages | `app/templates/tickets/`: `index`, `order`, `buy`, `checkin_events`, `checkin`, `_macros` |
 | Raw SQL | `sql/orders_crud.sql`, `sql/orders_queries.sql` |
 | Data generators | `scripts/generate_orders_data.py`, `scripts/generate_bulk_orders_data.py` |
-| Tests | `tests/test_tickets_module.py` (81 tests) |
+| Tests | `tests/test_tickets_module.py` (82 tests) |
 
 ### 5.2 Transactions and raw SQL
 
@@ -612,7 +612,7 @@ warm-up request. The users, events and organizers with the most rows were chosen
 
 #### Tests
 
-`tests/test_tickets_module.py` has 81 tests, and all pass:
+`tests/test_tickets_module.py` has 82 tests, and all pass:
 
 | Group | Tests |
 |---|---|
@@ -620,7 +620,7 @@ warm-up request. The users, events and organizers with the most rows were chosen
 | Sample data rules | 16 |
 | Bulk data rules, volume and page speed | 18 |
 | SQL files | 2 |
-| Routes, rules and access | 31 |
+| Routes, rules and access | 32 |
 | Simultaneous requests | 4 |
 
 ## 7. Individual contribution
@@ -630,7 +630,8 @@ warm-up request. The users, events and organizers with the most rows were chosen
 | Salih Yiğit Dönmez / 150230051 | `yigitdonmez` | orders, tickets / FR-13, FR-14, FR-15, FR-16, NFR-07, NFR-08 | Ticket purchase, my orders, cancellation, check-in and attendee list; Q-16, Q-17, Q-18, Q-19; sample and bulk data of orders and tickets; `tests/test_tickets_module.py` |
 
 Done in Milestone 4: Q-19 on the organizer's page, the speed problem after loading the full data and
-its test, and this document.
+its test, the ticket pages on the team's new theme (the check-in list shows events that are open for
+check-in first), and this document.
 
 ## Figures
 
@@ -646,9 +647,9 @@ has 15 orders, 3 of them cancelled.
 | T-4 | `/tickets/` | Upcoming and past orders with totals (Q-17) | 4.4 | [`tickets_my_orders.png`](screenshots/tickets_my_orders.png) |
 | T-5 | Order page after cancelling | Cancel message and cancelled tickets | 4.2 D | [`tickets_order_cancelled.png`](screenshots/tickets_order_cancelled.png) |
 | T-6 | MySQL client | The cancelled order is still stored, and DELETE is refused with error 1451 | 4.2 D | [`tickets_logical_delete.png`](screenshots/tickets_logical_delete.png) |
-| T-7 | `/tickets/checkin`, organizer 9 | Sold-out ticket types (Q-19) and cancellations (Q-16) | 4.4 | [`tickets_checkin_events.png`](screenshots/tickets_checkin_events.png) |
+| T-7 | `/tickets/checkin`, organizer 9 | Events grouped by check-in state, sold-out ticket types (Q-19) and cancellations (Q-16) | 4.4 | [`tickets_checkin_events.png`](screenshots/tickets_checkin_events.png) |
 | T-8 | `/tickets/checkin/10`, organizer 4 | Attendee list with masked codes (Q-18) | 4.4 | [`tickets_attendees.png`](screenshots/tickets_attendees.png) |
 | T-9 | Check-in of a new event, first scan | Ticket admitted | 4.2 U | [`tickets_checkin_ok.png`](screenshots/tickets_checkin_ok.png) |
 | T-10 | The same code again | "already used" | 4.2 U | [`tickets_checkin_used.png`](screenshots/tickets_checkin_used.png) |
 | T-11 | `/tickets/checkin` as an attendee | Access denied (403) | 5.5 | [`tickets_forbidden.png`](screenshots/tickets_forbidden.png) |
-| T-12 | Terminal | 81 passed tests | 6.3 | [`tickets_tests.png`](screenshots/tickets_tests.png) |
+| T-12 | Terminal | 82 passed tests | 6.3 | [`tickets_tests.png`](screenshots/tickets_tests.png) |
