@@ -4,7 +4,7 @@
 {% block content %}
 {{ styles() }}
 <a class="btn btn-link px-0 mb-2 tk-no-print" href="{{ url_for('tickets.index') }}">&larr; My tickets</a>
-<h1 class="h3 mb-3 tk-heading">Order #{{ order.order_id }} {{ order_badge(order) }}</h1>
+<div class="dm-head"><h1 class="tk-heading">Order #{{ order.order_id }} {{ order_badge(order) }}</h1></div>
 
 <dl class="tk-meta">
   <div><dt>Bought</dt><dd>{{ order.created_at|tickets_dt }}</dd></div>
