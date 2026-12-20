@@ -125,6 +125,7 @@
         {% for e in rows %}
           <div class="col">
             <a class="ev-card" href="{{ url_for('events.detail', event_id=e.event_id) }}">
+              <span class="ev-photo"><img src="{{ photo_url(e.category, 640) }}" alt="" loading="lazy"></span>
               {{ date_block(e.start_time) }}
               <div class="flex-grow-1 min-w-0 d-flex flex-column">
                 <div class="ev-title">{{ e.title }}</div>

@@ -707,7 +707,7 @@ def test_flask_accounts():
     page = r.data.decode()
     check("organizer directory (Q-03) is public and starts with the most-followed organizer",
           r.status_code == 200 and top["organization_name"] in page
-          and page.index(top["organization_name"]) < page.index("</tbody>"), top)
+          and page.index(top["organization_name"]) < page.index('aria-label="Rank 2"'), top)
     cur.execute("SELECT organization_name FROM organizer_profiles WHERE status = 'revoked'")
     revoked = [x["organization_name"] for x in cur.fetchall()]
     check("revoked organizers are not in the directory", not any(n in page for n in revoked), revoked)

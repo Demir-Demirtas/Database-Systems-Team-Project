@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Organizer applications{% endblock %}
 {% block content %}
-<h1 class="h3 mb-3">Organizer applications</h1>
+<div class="dm-head"><h1>Organizer applications</h1><p>Approve or reject the applications waiting for review, oldest first. Approved organizers can be revoked below.</p></div>
 
 <h2 class="h5 mt-4">Waiting for review <span class="badge text-bg-warning">{{ pending|length }}</span></h2>
 {% if pending %}
@@ -34,7 +34,7 @@
 </table>
 </div>
 {% else %}
-<p class="text-body-secondary">No pending applications.</p>
+<div class="dm-empty"><p>No pending applications.</p></div>
 {% endif %}
 
 <h2 class="h5 mt-4">Approved organizers</h2>

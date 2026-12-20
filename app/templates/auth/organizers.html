@@ -1,27 +1,20 @@
 {% extends "base.html" %}
+{% from "_theme.html" import organizer_card with context %}
 {% block title %}Organizers{% endblock %}
 {% block content %}
-<h1 class="h3 mb-1">Organizers</h1>
-<p class="text-body-secondary mb-3">The {{ size }} most-followed organizers and their upcoming events (query Q-03).</p>
+<div class="dm-head dm-head-photo" style="--dm-photo: url('{{ photo_url('Exhibition', 1400) }}')"><h1>Organizers</h1>
+<p>The {{ size }} most-followed organizers and their upcoming events (query Q-03).</p></div>
 
 {% if not rows %}
   <div class="alert alert-info">There are no approved organizers yet.</div>
 {% else %}
-<div class="table-responsive">
-<table class="table align-middle">
-  <thead><tr><th>#</th><th>Organizer</th><th class="text-end">Followers</th><th class="text-end">Upcoming events</th></tr></thead>
-  <tbody>
+<div class="row row-cols-1 row-cols-md-2 g-3 mb-3">
   {% for r in rows %}
-    <tr>
-      <td class="text-body-secondary">{{ loop.index }}</td>
-      <td><a href="{{ url_for('social.organizer', organizer_id=r.user_id) }}">{{ r.organization_name }}</a>
-        {% if r.website %}<div class="small text-body-secondary">{{ r.website }}</div>{% endif %}</td>
-      <td class="text-end">{{ r.followers }}</td>
-      <td class="text-end">{{ r.upcoming_events }}</td>
-    </tr>
+    <div class="col">
+      {% set lines = ['{:,}'.format(r.followers) ~ ' followers, ' ~ r.upcoming_events ~ ' upcoming events', r.website] %}
+      {{ organizer_card(r.organization_name, url_for('social.organizer', organizer_id=r.user_id), lines, rank=loop.index) }}
+    </div>
   {% endfor %}
-  </tbody>
-</table>
 </div>
 {% endif %}
 {% if not session.user_id %}

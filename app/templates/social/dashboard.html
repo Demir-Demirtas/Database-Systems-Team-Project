@@ -1,105 +1,109 @@
 {% extends "base.html" %}
 {% from "social/_macros.html" import event_title with context %}
+{% from "_theme.html" import when with context %}
 {% block title %}Organizer dashboard{% endblock %}
 {% macro money(v) %}₺{{ '{:,.2f}'.format(v) }}{% endmacro %}
 {% macro pct(v) %}{{ '—' if v is none else '%.1f%%'|format(v) }}{% endmacro %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
+<div class="dm-head dm-head-photo d-flex flex-wrap justify-content-between align-items-end gap-3" style="--dm-photo: url('{{ photo_url('Concert', 1400) }}')">
   <div>
-    <h1 class="h3 mb-0">Dashboard</h1>
-    <div class="text-body-secondary">{{ profile.organization_name }}</div>
+    <h1 class="mb-1">Dashboard</h1>
+    <p>{{ profile.organization_name }}</p>
   </div>
   <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('social.organizer', organizer_id=session.user_id) }}">View my public page</a>
 </div>
 
-<div class="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-2 mb-4">
-  {% for label, value in [('Followers', followers), ('Events', totals.events), ('Tickets sold', totals.sold),
-                          ('Revenue', money(totals.revenue)), ('Check-in rate', pct(totals.check_in_pct)),
-                          ('Favorites', totals.favorites)] %}
-    <div class="col"><div class="card h-100"><div class="card-body py-2">
-      <div class="small text-body-secondary">{{ label }}</div>
-      <div class="fs-5 fw-semibold">{{ value }}</div>
-    </div></div></div>
+<div class="row row-cols-2 row-cols-md-3 row-cols-xl-6 g-3 mb-3">
+  {% for label, value, tone in [('Followers', followers, 'fuchsia'), ('Events', totals.events, 'ink'), ('Tickets sold', totals.sold, 'teal'),
+                          ('Revenue', money(totals.revenue), 'marigold'), ('Check-in rate', pct(totals.check_in_pct), 'teal'),
+                          ('Favorites', totals.favorites, 'fuchsia')] %}
+    <div class="col"><div class="db-stat db-{{ tone }}">
+      <div class="db-stat-label">{{ label }}</div>
+      <div class="db-stat-value">{{ value }}</div>
+    </div></div>
   {% endfor %}
 </div>
 <p class="small text-body-secondary">Sales and revenue count paid orders only; cancelled orders are excluded. Followers and favorites count active accounts.</p>
 
 {% if saved_not_bought %}
-  <section class="card border-warning mb-4" aria-labelledby="saved-not-bought">
+  <section class="card db-saved mb-4" aria-labelledby="saved-not-bought">
     <div class="card-body pb-0">
-      <h2 id="saved-not-bought" class="h6 mb-1">Saved but not bought yet</h2>
+      <h2 id="saved-not-bought" class="h5 mb-1">Saved but not bought yet</h2>
       <p class="small text-body-secondary mb-2">Upcoming events that users saved to their favorites without buying a ticket.</p>
     </div>
-    <div class="table-responsive">
-      <table class="table table-sm align-middle mb-0">
-        <thead>
-          <tr>
-            <th scope="col" class="ps-3">Event</th><th scope="col" class="text-end">Saved by</th>
-            <th scope="col" class="text-end">With a ticket</th><th scope="col" class="text-end">Without a ticket</th>
-            <th scope="col" class="text-end pe-3">Conversion</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for e in saved_not_bought %}
-            <tr>
-              <td class="ps-3">{{ event_title(e) }}<div class="small text-body-secondary">{{ e.start_time|social_dt }}</div></td>
-              <td class="text-end">{{ e.savers }}</td>
-              <td class="text-end">{{ e.savers_with_ticket }}</td>
-              <td class="text-end fw-semibold">{{ e.savers_without_ticket }}</td>
-              <td class="text-end pe-3">{{ '%.1f%%'|format(e.conversion_pct) }}</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    <ul class="db-saved-list">
+      {% for e in saved_not_bought %}
+        <li>
+          <span class="db-saved-title">{{ event_title(e) }}</span>
+          <span class="small text-body-secondary">{{ e.start_time|social_dt }}</span>
+          <span class="db-saved-figs">
+            <span><b>{{ e.savers_without_ticket }}</b> of {{ e.savers }} saved it but have no ticket</span>
+            <span class="db-saved-conv">{{ '%.1f%%'|format(e.conversion_pct) }} bought</span>
+          </span>
+          <span class="db-bar" aria-hidden="true"><span style="width: {{ '%.1f'|format(e.conversion_pct) }}%"></span></span>
+        </li>
+      {% endfor %}
+    </ul>
   </section>
 {% endif %}
 
-<h2 class="h5">Sales per event and ticket type</h2>
+<h2 class="h5 mt-4 mb-1">Sales per event and ticket type</h2>
+<p class="small text-body-secondary mb-3">Newest first. Open an event to see its ticket types.</p>
 {% if events %}
-  <div class="table-responsive">
-    <table class="table table-sm align-middle">
-      <thead>
-        <tr>
-          <th scope="col">Event / ticket type</th><th scope="col" class="text-end">Price</th>
-          <th scope="col" class="text-end">Sold</th><th scope="col" class="text-end">Seats left</th>
-          <th scope="col" class="text-end">Revenue</th><th scope="col" class="text-end">Checked in</th>
-          <th scope="col" class="text-end">Favorites</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for ev in events %}
-          <tr class="table-light">
-            <th scope="row">
-              {{ event_title(ev) }}
-              {% if ev.status != 'published' %}<span class="badge text-bg-{{ 'danger' if ev.status == 'cancelled' else 'secondary' }} ms-1">{{ ev.status|capitalize }}</span>{% endif %}
-              <div class="small fw-normal text-body-secondary">{{ ev.start_time|social_dt }}</div>
-            </th>
-            <td></td>
-            <td class="text-end fw-semibold">{{ ev.sold }}</td>
-            <td class="text-end">{{ ev.quota - ev.sold if ev.types else '—' }}</td>
-            <td class="text-end fw-semibold">{{ money(ev.revenue) }}</td>
-            <td class="text-end">{{ ev.checked_in }} ({{ pct(ev.check_in_pct) }})</td>
-            <td class="text-end">{{ ev.favorites }}</td>
-          </tr>
-          {% for t in ev.types %}
-            <tr>
-              <td class="ps-4">{{ t.ticket_type }}</td>
-              <td class="text-end">{{ 'Free' if t.price == 0 else money(t.price) }}</td>
-              <td class="text-end">{{ t.tickets_sold }}</td>
-              <td class="text-end">{{ t.remaining_seats }} / {{ t.quota }}</td>
-              <td class="text-end">{{ money(t.retained_revenue) }}</td>
-              <td class="text-end">{{ t.checked_in }} ({{ pct(t.check_in_pct) }})</td>
-              <td></td>
-            </tr>
+  <div class="db-events">
+    {% for ev in events %}
+      {% if loop.index == 13 %}</div><details class="db-more"><summary class="btn btn-outline-secondary">Show all {{ events|length }} events</summary><div class="db-events mt-2">{% endif %}
+      <details class="db-event">
+        <summary>
+          <span>{{ when(ev.start_time, ev.status == 'cancelled') }}</span>
+          <span class="db-event-main min-w-0">
+            <span class="db-event-title">{{ event_title(ev) }}
+              {% if ev.status != 'published' %}<span class="badge text-bg-{{ 'danger' if ev.status == 'cancelled' else 'secondary' }} ms-1">{{ ev.status|capitalize }}</span>{% endif %}</span>
+            <span class="small text-body-secondary">{{ ev.start_time|social_dt }}</span>
+          </span>
+          <span class="db-figures">
+            <span class="db-fig db-fig-sold">
+              <b>{{ ev.sold }}{% if ev.types %} <small>/ {{ ev.quota }}</small>{% endif %}</b>
+              <small>sold{% if ev.types %}, {{ ev.quota - ev.sold }} seats left{% endif %}</small>
+              {% if ev.quota %}<span class="db-bar" aria-hidden="true"><span style="width: {{ '%.1f'|format(100 * ev.sold / ev.quota) }}%"></span></span>{% endif %}
+            </span>
+            <span class="db-fig"><b>{{ money(ev.revenue) }}</b><small>revenue</small></span>
+            <span class="db-fig"><b>{{ pct(ev.check_in_pct) }}</b><small>checked in ({{ ev.checked_in }})</small></span>
+            <span class="db-fig"><b>&#9829; {{ ev.favorites }}</b><small>favorites</small></span>
+          </span>
+        </summary>
+        <div class="db-types">
+          {% if ev.types %}
+          <table class="table table-sm align-middle mb-0">
+            <thead>
+              <tr>
+                <th scope="col">Ticket type</th><th scope="col" class="text-end">Price</th>
+                <th scope="col" class="text-end">Sold</th><th scope="col" class="text-end">Seats left</th>
+                <th scope="col" class="text-end">Revenue</th><th scope="col" class="text-end">Checked in</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for t in ev.types %}
+                <tr>
+                  <td>{{ t.ticket_type }}</td>
+                  <td class="text-end">{{ 'Free' if t.price == 0 else money(t.price) }}</td>
+                  <td class="text-end">{{ t.tickets_sold }}</td>
+                  <td class="text-end">{{ t.remaining_seats }} / {{ t.quota }}</td>
+                  <td class="text-end">{{ money(t.retained_revenue) }}</td>
+                  <td class="text-end">{{ t.checked_in }} ({{ pct(t.check_in_pct) }})</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
           {% else %}
-            <tr><td colspan="7" class="ps-4 small text-body-secondary">No ticket types yet.</td></tr>
-          {% endfor %}
-        {% endfor %}
-      </tbody>
-    </table>
+            <p class="small text-body-secondary mb-0">No ticket types yet.</p>
+          {% endif %}
+        </div>
+      </details>
+    {% endfor %}
   </div>
+  {% if events|length > 12 %}</details>{% endif %}
 {% else %}
-  <p class="text-body-secondary">You have not created any events yet.</p>
+  <div class="dm-empty"><p>You have not created any events yet. <a href="{{ url_for('events.create') }}">Create your first event</a>.</p></div>
 {% endif %}
 {% endblock %}

@@ -27,7 +27,7 @@
 
 {# ---------------------------------------------------------------- header #}
 {% set until = event.start_time - now %}
-<div class="ev-hero">
+<div class="ev-hero" style="--ev-photo: url('{{ photo_url(event.category, 900) }}')">
   <div class="d-flex gap-3 align-items-start">
     {{ date_block(event.start_time, large=true) }}
     <div class="flex-grow-1 min-w-0">

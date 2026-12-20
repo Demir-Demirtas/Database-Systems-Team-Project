@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% from "tickets/_macros.html" import order_badge, event_link, pager with context %}
+{% from "_theme.html" import when, page_head with context %}
 {% block title %}My tickets{% endblock %}
 {% block content %}
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-  <h1 class="h3 mb-0">My tickets</h1>
+<div class="dm-head dm-head-photo d-flex flex-wrap justify-content-between align-items-end gap-3" style="--dm-photo: url('{{ photo_url('crowd', 1400) }}')">
+  <div><h1>My tickets</h1><p>Open an order to see its ticket codes. Show them at the door.</p></div>
   {% if session.role == 'organizer' %}
-    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('tickets.checkin_events') }}">Check in tickets for my events</a>
+    <a class="btn btn-warning btn-sm" href="{{ url_for('tickets.checkin_events') }}">Check in tickets for my events</a>
   {% endif %}
 </div>
 
@@ -13,10 +14,10 @@
   <div class="list-group">
     {% for o in orders %}
       {% if loop.first or loop.previtem.upcoming != o.upcoming %}
-        <div class="list-group-item bg-body-tertiary small fw-semibold">{{ 'Upcoming events' if o.upcoming else 'Past events' }}</div>
+        <div class="list-group-item bg-body-tertiary small fw-semibold dm-group">{{ 'Upcoming events' if o.upcoming else 'Past events' }}</div>
       {% endif %}
       <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2">
-        <div class="min-w-0">
+        <div class="dm-row"><span>{{ when(o.start_time, not o.upcoming) }}</span><div class="min-w-0">
           <div class="fw-semibold">{{ event_link(o.event_id, o.title) }} {{ order_badge(o) }}</div>
           <div class="small text-body-secondary">
             {{ o.start_time|tickets_dt }} · {{ o.venue }}, {{ o.city }}
@@ -25,14 +26,14 @@
             Order #{{ o.order_id }} · {{ o.ticket_count }} ticket{{ 's' if o.ticket_count != 1 }} ·
             {{ o.total_amount|tickets_money }} · bought {{ o.created_at|tickets_dt('%d %b %Y') }}
           </div>
-        </div>
+        </div></div>
         <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('tickets.order', order_id=o.order_id) }}">View tickets</a>
       </div>
     {% endfor %}
   </div>
   {{ pager('tickets.index', page, has_next) }}
 {% elif page == 1 %}
-  <div class="alert alert-light border">You have no tickets yet. <a href="{{ url_for('events.index') }}">Browse events</a> to buy some.</div>
+  <div class="dm-empty">You have no tickets yet. <a href="{{ url_for('events.index') }}">Browse events</a> to buy some.</div>
 {% else %}
   <p class="text-body-secondary">No more orders. <a href="{{ url_for('tickets.index') }}">Back to the first page</a></p>
 {% endif %}

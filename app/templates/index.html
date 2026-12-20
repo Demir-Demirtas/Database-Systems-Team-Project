@@ -1,12 +1,152 @@
 {% extends "base.html" %}
+{% from "events/_ui.html" import money with context %}
+{% set full_bleed = true %}
 {% block title %}Home{% endblock %}
+{% block head %}
+  <link rel="preconnect" href="https://images.unsplash.com">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/home.css') }}">
+{% endblock %}
 {% block content %}
-<div class="py-5">
-  <h1 class="display-6">Discover local events</h1>
-  <p class="lead text-body-secondary">Concerts, workshops, exhibitions, stand-up shows and festivals in one place.</p>
-  <a class="btn btn-primary" href="{{ url_for('events.index') }}">Browse events</a>
-  {% if not session.user_id %}
-    <a class="btn btn-outline-secondary ms-2" href="{{ url_for('auth.register') }}">Create an account</a>
+
+<section class="hm-hero" aria-labelledby="hm-title" style="--hm-photo: url('{{ photo_url('welcome', 1800) }}')">
+  <div class="container">
+    {% if next_ticket %}
+      <a class="hm-next" href="{{ url_for('tickets.order', order_id=next_ticket.order_id) }}">
+        <span class="hm-next-icon" aria-hidden="true">🎟</span>
+        <span class="min-w-0">Your next event: <strong>{{ next_ticket.title }}</strong>,
+          {{ next_ticket.start_time.strftime('%a %d %b' + (' %Y' if next_ticket.start_time.year != now_year else '') + ', %H:%M') }}
+          at {{ next_ticket.venue }}</span>
+        <span class="hm-next-go">Show my {{ 'tickets' if next_ticket.tickets > 1 else 'ticket' }}</span>
+      </a>
+    {% endif %}
+
+    <p class="hm-hello">{{ greeting }}{% if session.full_name %}, {{ session.full_name.split(' ')[0] }}{% endif %}!</p>
+    <h1 id="hm-title" class="hm-title">Find something to do this week.</h1>
+    <p class="hm-sub">Concerts, workshops, exhibitions, stand-up and more in {{ totals.cities }} cities.</p>
+
+    <form class="hm-search" action="{{ url_for('events.index') }}" method="get" role="search">
+      <label class="visually-hidden" for="hm-q">What are you in the mood for?</label>
+      <input class="form-control form-control-lg" id="hm-q" name="q" type="search" maxlength="100" placeholder="What are you in the mood for? Jazz, pottery, stand-up…">
+      <label class="visually-hidden" for="hm-city">City</label>
+      <select class="form-select form-select-lg" id="hm-city" name="city">
+        <option value="">All cities</option>
+        {% for c in cities %}<option>{{ c }}</option>{% endfor %}
+      </select>
+      <button class="btn btn-primary btn-lg" type="submit">Find events</button>
+    </form>
+    <nav class="hm-quick" aria-label="Quick filters">
+      {% for label, args in quick %}<a href="{{ url_for('events.index', **args) }}">{{ label }}</a>{% endfor %}
+    </nav>
+  </div>
+</section>
+
+<div class="container hm-body">
+  <section class="hm-section" aria-labelledby="hm-soon">
+    <div class="hm-section-head">
+      <h2 id="hm-soon">{{ picks_title }}</h2>
+      <a href="{{ url_for('events.index') }}">See all events</a>
+    </div>
+    {% if picks %}
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 g-4">
+      {% for e in picks %}
+        <div class="col">
+          <a class="hm-card" href="{{ url_for('events.detail', event_id=e.event_id) }}">
+            <span class="hm-card-photo">
+              <img src="{{ photo_url(e.category, 700) }}" alt="" loading="lazy">
+              <span class="hm-card-date" aria-hidden="true"><b>{{ e.start_time.strftime('%b') }}</b>{{ e.start_time.day }}</span>
+              <span class="hm-card-cat">{{ e.category }}</span>
+            </span>
+            <span class="hm-card-body">
+              <span class="hm-card-title">{{ e.title }}</span>
+              <span class="hm-card-meta">{{ e.start_time.strftime('%a %d %b, %H:%M') }}</span>
+              <span class="hm-card-meta">{{ e.venue }}, {{ e.city }}</span>
+              {% if e.sold %}<span class="hm-card-going">{{ e.sold }} going</span>{% endif %}
+              <span class="hm-card-foot">
+                <span class="hm-card-org">{{ e.organization_name }}</span>
+                {% if e.open_types > 0 and e.min_price is not none %}
+                  {% if e.min_price == 0 %}<span class="badge text-bg-success">Free</span>{% else %}<span class="hm-card-price">from {{ money(e.min_price) }}</span>{% endif %}
+                {% else %}
+                  <span class="small text-body-secondary">Sales closed</span>
+                {% endif %}
+              </span>
+            </span>
+          </a>
+        </div>
+      {% endfor %}
+    </div>
+    {% else %}
+      <div class="dm-empty"><p>No upcoming events yet. Organizers can publish one from <strong>My events</strong>.</p></div>
+    {% endif %}
+  </section>
+
+  <section class="hm-section" aria-labelledby="hm-cats">
+    <div class="hm-section-head">
+      <h2 id="hm-cats">What do you feel like doing?</h2>
+      <a href="{{ url_for('events.index') }}">See all events</a>
+    </div>
+    <ul class="hm-cats">
+      {% for c in categories %}
+        <li>
+          <a href="{{ url_for('events.index', category=c.category_id) }}">
+            <img src="{{ photo_url(c.name, 600) }}" alt="" loading="lazy">
+            <span class="hm-cat-name">{{ c.name }}</span>
+            <span class="hm-cat-count">{{ c.upcoming }} upcoming</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  {% if organizers %}
+  <section class="hm-section" aria-labelledby="hm-orgs">
+    <div class="hm-section-head">
+      <h2 id="hm-orgs">Organizers people love</h2>
+      <a href="{{ url_for('auth.organizers') }}">All organizers</a>
+    </div>
+    <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-4 g-3">
+      {% for o in organizers %}
+        <div class="col">
+          <a class="hm-org" href="{{ url_for('social.organizer', organizer_id=o.user_id) }}">
+            <span class="hm-org-mark" aria-hidden="true">{{ o.organization_name[:1] }}</span>
+            <span class="min-w-0">
+              <span class="hm-org-name">{{ o.organization_name }}</span>
+              <span class="hm-org-meta">{{ '{:,}'.format(o.followers) }} followers, {{ o.upcoming_events }} upcoming</span>
+            </span>
+          </a>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if session.role != 'admin' %}
+  <section class="hm-cta" aria-labelledby="hm-cta-title" style="--hm-photo: url('{{ photo_url('Festival', 1400) }}')">
+    {% if session.role == 'organizer' %}
+      <div>
+        <h2 id="hm-cta-title">Your events</h2>
+        <p>Create a draft, add ticket types and publish when it is ready. Your dashboard shows sales and followers.</p>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-warning btn-lg" href="{{ url_for('events.mine') }}">Go to my events</a>
+        <a class="btn btn-outline-light btn-lg" href="{{ url_for('social.dashboard') }}">Open dashboard</a>
+      </div>
+    {% elif session.role == 'attendee' %}
+      <div>
+        <h2 id="hm-cta-title">Organizing something?</h2>
+        <p>Apply with your organization's details. An administrator reviews it, then you can publish events and sell tickets.</p>
+      </div>
+      <a class="btn btn-warning btn-lg" href="{{ url_for('auth.organizer_apply') }}">Apply as an organizer</a>
+    {% else %}
+      <div>
+        <h2 id="hm-cta-title">Come along.</h2>
+        <p>With an account you can buy tickets, save events for later and see new events from the organizers you follow.</p>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-warning btn-lg" href="{{ url_for('auth.register') }}">Create an account</a>
+        <a class="btn btn-outline-light btn-lg" href="{{ url_for('auth.login') }}">Log in</a>
+      </div>
+    {% endif %}
+  </section>
   {% endif %}
 </div>
 {% endblock %}
