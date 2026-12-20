@@ -38,6 +38,7 @@
 {% endif %}
 
 <h2 class="h5 mt-4">Approved organizers</h2>
+<div class="table-responsive">
 <table class="table table-sm align-middle">
   <thead><tr><th>Organization</th><th>Owner</th><th>Approved</th><th>Upcoming events</th><th></th></tr></thead>
   <tbody>
@@ -55,8 +56,10 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 
 <h2 class="h5 mt-4">Recently reviewed</h2>
+<div class="table-responsive">
 <table class="table table-sm">
   <thead><tr><th>Applicant</th><th>Organization</th><th>Status</th><th>Reviewed</th><th>By</th></tr></thead>
   <tbody>
@@ -67,4 +70,5 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% endblock %}
