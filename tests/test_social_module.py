@@ -404,9 +404,11 @@ def test_save_rules_and_ownership(app, db):
     assert scalar(c, "SELECT COUNT(*) FROM favorites WHERE user_id = 2 AND event_id = 11") == others == 1
     client.post("/social/favorites/12/remove", data={"csrf_token": token})
     assert scalar(c, "SELECT COUNT(*) FROM favorites WHERE user_id = 13 AND event_id = 12") == 0
-    # open redirects are refused
-    r = client.post("/social/favorites/12/remove", data={"csrf_token": token, "next": "//evil.example"})
-    assert r.headers["Location"].endswith("/social/favorites")
+    # open redirects are refused, also with a tab or a backslash (browsers ignore or turn them into "/"),
+    # and a new line does not break the response
+    for target in ("//evil.example", "/\t/evil.example", "/\\evil.example", "/x\r\nSet-Cookie: a=b"):
+        r = client.post("/social/favorites/12/remove", data={"csrf_token": token, "next": target})
+        assert r.status_code == 302 and r.headers["Location"].endswith("/social/favorites"), target
 
 
 def test_saved_list_paging(app, db):
