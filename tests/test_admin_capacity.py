@@ -99,6 +99,117 @@ class AdminCapacity(unittest.TestCase):
         self.assertEqual(self.schedule(vid, start+timedelta(hours=1), 90).status_code, 400)
         self.assertEqual(self.period_count(vid), 3)
 
+
+    def location_details(self, vid):
+        return self.db_query(
+            "SELECT name, address, city FROM venues WHERE venue_id=%s",
+            (vid,), one=True
+        )
+
+    def location_event(self, vid, status, start, end):
+        now = self.now()
+        created = min(now, start) - timedelta(days=1)
+        eid = self.db_execute("""
+            INSERT INTO events
+            (organizer_id, venue_id, category_id, title, start_time,
+             end_time, status, created_at, cancelled_at)
+            VALUES (3,%s,1,'Temporary location test',%s,%s,%s,%s,%s)
+        """, (vid, start, end, status, created,
+              now if status == 'cancelled' else None))
+        self.addCleanup(
+            self.db_execute, 'DELETE FROM events WHERE event_id=%s', (eid,)
+        )
+        if status == 'published':
+            self.db_execute("""
+                INSERT INTO ticket_types
+                (event_id,name,price,quota,sales_start,sales_end)
+                VALUES (%s,'Standard',20,10,%s,%s)
+            """, (eid, created, start))
+
+    def location_edit(self, vid, form, client=None):
+        client = client or self.admin
+        with client.session_transaction() as s:
+            token = s['admin_csrf']
+        return client.post(
+            f'/admin/venues/{vid}/edit',
+            data={**form, 'csrf_token': token}
+        )
+
+    def test_venue_location_protection(self):
+        now = self.now()
+        for start in (now + timedelta(days=2), now - timedelta(hours=1)):
+            with self.subTest(start=start):
+                vid = self.create_fixture()
+                self.location_event(
+                    vid, 'published', start, start + timedelta(hours=3)
+                )
+                before = self.location_details(vid)
+
+                for change in (
+                    {'address': 'Changed Street'},
+                    {'city': 'Ankara'},
+                    {'name': 'Rejected Rename', 'address': 'Other Street'},
+                ):
+                    response = self.location_edit(vid, {**before, **change})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn(
+                        b'Its address and city cannot be changed.',
+                        response.data
+                    )
+                    self.assertEqual(self.location_details(vid), before)
+
+                renamed = {**before, 'name': 'Allowed Rename'}
+                self.assertEqual(
+                    self.location_edit(vid, renamed).status_code, 302
+                )
+                self.assertEqual(self.location_details(vid), renamed)
+
+    def test_venue_location_allowed_without_live_events(self):
+        now = self.now()
+        for status in (None, 'published', 'draft', 'cancelled'):
+            with self.subTest(status=status):
+                vid = self.create_fixture()
+                if status is not None:
+                    start = (
+                        now - timedelta(days=2)
+                        if status == 'published'
+                        else now + timedelta(days=2)
+                    )
+                    self.location_event(
+                        vid, status, start, start + timedelta(hours=2)
+                    )
+
+                form = {
+                    **self.location_details(vid),
+                    'address': 'New Street',
+                    'city': 'Ankara'
+                }
+                self.assertEqual(
+                    self.location_edit(vid, form).status_code, 302
+                )
+                self.assertEqual(self.location_details(vid), form)
+
+    def test_venue_location_organizer_owner(self):
+        vid = self.create_fixture()
+        self.db_execute(
+            'UPDATE venues SET created_by=3 WHERE venue_id=%s', (vid,)
+        )
+        start = self.now() + timedelta(days=2)
+        self.location_event(
+            vid, 'published', start, start + timedelta(hours=2)
+        )
+        organizer = self.login('mehmet.kaya@example.com')
+        self.assertEqual(
+            organizer.get(f'/admin/venues/{vid}/edit').status_code, 200
+        )
+        before = self.location_details(vid)
+        self.assertEqual(
+            self.location_edit(
+                vid, {**before, 'city': 'Ankara'}, organizer
+            ).status_code, 400
+        )
+        self.assertEqual(self.location_details(vid), before)
+
     def test_authorization_and_csrf(self):
         organizer = self.login('mehmet.kaya@example.com')
         self.assertEqual(organizer.get('/admin/venues/1/capacities').status_code, 200)
