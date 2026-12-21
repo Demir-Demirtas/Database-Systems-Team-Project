@@ -322,9 +322,26 @@ def _venue_form(venue_id=None):
                         cur.execute("INSERT INTO venue_capacities (venue_id, valid_from, capacity) VALUES (%s, NOW(), %s)",
                                     (new_id, capacity))
                     else:
-                        _lock_venue(cur, venue_id, actor)
+                        locked = _lock_venue(cur, venue_id, actor)
+                        location_changed = any(
+                            form[key] != locked[key]
+                            for key in ("address", "city")
+                        )
+                        if location_changed:
+                            cur.execute("""SELECT event_id FROM events
+                                           WHERE venue_id = %s
+                                           AND status = 'published'
+                                           AND end_time > NOW()
+                                           LIMIT 1 FOR UPDATE""", (venue_id,))
+                            if cur.fetchone() is not None:
+                                raise VenueRuleError(
+                                    "This venue hosts an upcoming or ongoing published event. "
+                                    "Its address and city cannot be changed."
+                                )
                         cur.execute("UPDATE venues SET name = %s, address = %s, city = %s WHERE venue_id = %s",
                                     (form["name"], form["address"], form["city"], venue_id))
+            except VenueRuleError as exc:
+                errors["general"] = str(exc)
             except Error:
                 errors["general"] = "Could not save this venue. Please try again."
             else:
