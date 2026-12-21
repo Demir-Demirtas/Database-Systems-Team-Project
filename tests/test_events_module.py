@@ -95,7 +95,8 @@ class EventsModule(unittest.TestCase):
     def test_keyword_search_and_hostile_input(self):
         client = self.app.test_client()
         self.assertIn("Winter Rock Night", client.get("/events/?q=rock").get_data(as_text=True))
-        for keyword in ("a@b.com", "(", "+", "--", "*", '"x', "ro", "'; DROP TABLE events; --", "x" * 300):
+        for keyword in ("a@b.com", "(", "+", "--", "*", '"x', "ro", "'; DROP TABLE events; --", "x" * 300,
+                        "%%%", "50%off", "\\\\", "rock'n'roll", "~~~", "<<>>", "{[|]}"):
             with self.subTest(keyword=keyword):
                 self.assertEqual(client.get("/events/", query_string={"q": keyword}).status_code, 200)
 
@@ -249,17 +250,24 @@ class EventsModule(unittest.TestCase):
         for value in ("1e999", "inf", "Infinity", "-inf", "nan", "1e20", "-5", "100000000", "12abc"):
             with self.subTest(max_price=value):
                 self.assertEqual(client.get("/events/", query_string={"max_price": value}).status_code, 200)
-        with_filter = client.get("/events/", query_string={"max_price": "99999999.99"}).get_data(as_text=True)
-        self.assertIn("Winter Rock Night", with_filter)
+        # Event 11, Winter Rock Night, is on 11 Dec 2027; one day keeps it on the first page with any data.
+        with_filter = client.get("/events/", query_string={"max_price": "99999999.99", "from": "2027-12-11T00:00",
+                                                           "to": "2027-12-12T00:00"}).get_data(as_text=True)
+        self.assertIn('href="/events/11"', with_filter)
 
     def test_past_from_date_shows_only_upcoming(self):
         """A "from" date in the past must not list events that have already started."""
-        past = self.sql("""SELECT title FROM events WHERE status = 'published' AND start_time < NOW()
-                           ORDER BY start_time DESC LIMIT 1""", one=True)["title"]
         client = self.app.test_client()
+        # The list is sorted by date, so past events would come first: none of the listed ones may have started.
         page = client.get("/events/", query_string={"from": "2020-01-01T00:00"}).get_data(as_text=True)
-        self.assertNotIn(past, page)
-        self.assertIn("Winter Rock Night", page)
+        ids = {int(i) for i in re.findall(r'href="/events/(\d+)"', page)}
+        self.assertTrue(ids)
+        started = self.sql("SELECT COUNT(*) AS n FROM events WHERE start_time <= NOW() AND event_id IN ("
+                           + ", ".join(["%s"] * len(ids)) + ")", tuple(ids), one=True)["n"]
+        self.assertEqual(started, 0)
+        page = client.get("/events/", query_string={"from": "2020-01-01T00:00", "q": "winter", "category": "1",
+                                                    "city": "İstanbul"}).get_data(as_text=True)
+        self.assertIn('href="/events/11"', page)
 
     def test_cancel_refused_after_check_in(self):
         """Check-in opens 3 hours before the start; after a guest is in, the event cannot be cancelled."""
@@ -351,6 +359,41 @@ class EventsModule(unittest.TestCase):
         self.assertNotIn("Copied from", page)
         self.assertEqual(self.sql("SELECT COUNT(*) AS n FROM events WHERE title = %s AND organizer_id = 3",
                                   (other["title"],), one=True)["n"] if other["title"] != own["title"] else 0, 0)
+
+    def test_edit_after_category_and_venue_were_deactivated(self):
+        client = self.login(ORGANIZER)
+        event_id, start = self.create_draft(client, venue_id=5)
+        event = self.sql("SELECT * FROM events WHERE event_id = %s", (event_id,), one=True)
+        self.run_sql("UPDATE event_categories SET is_active = FALSE WHERE category_id = 1")
+        self.addCleanup(self.run_sql, "UPDATE event_categories SET is_active = TRUE WHERE category_id = 1")
+        self.run_sql("UPDATE venues SET is_active = FALSE WHERE venue_id = 5")
+        self.addCleanup(self.run_sql, "UPDATE venues SET is_active = TRUE WHERE venue_id = 5")
+        page = client.get(f"/events/{event_id}/edit").get_data(as_text=True)
+        self.assertEqual(page.count("(inactive)"), 2)                 # still listed and selected
+        data = {"csrf_token": client.csrf, "title": event["title"] + " renamed", "description": "",
+                "category_id": "1", "venue_id": "5",
+                "start_time": self.dt(event["start_time"]), "end_time": self.dt(event["end_time"])}
+        self.assertEqual(client.post(f"/events/{event_id}/edit", data=data).status_code, 302)
+        moved = dict(data, start_time=self.dt(start + timedelta(days=1)), end_time=self.dt(start + timedelta(days=1, hours=2)))
+        self.assertIn("Choose an active venue", client.post(f"/events/{event_id}/edit", data=moved).get_data(as_text=True))
+
+    def test_venue_cannot_hold_two_events_at_once(self):
+        client = self.login(ORGANIZER)
+        event_id, start = self.create_draft(client, venue_id=5, days=45)
+        clash = {"csrf_token": client.csrf, "title": "Clash " + uuid4().hex[:8], "description": "",
+                 "category_id": "1", "venue_id": "5", "start_time": self.dt(start + timedelta(hours=1)),
+                 "end_time": self.dt(start + timedelta(hours=3))}
+        response = client.post("/events/new", data=clash)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("already has another event", response.get_data(as_text=True))
+        later = dict(clash, start_time=self.dt(start + timedelta(hours=2)), end_time=self.dt(start + timedelta(hours=4)))
+        self.assertEqual(client.post("/events/new", data=later).status_code, 302)    # starts when the first ends
+        second = self.sql("SELECT event_id FROM events WHERE title = %s", (clash["title"],), one=True)["event_id"]
+        self.addCleanup(self.run_sql, "DELETE FROM events WHERE event_id = %s", (second,))
+        self.assertIn("already has another event",
+                      client.post(f"/events/{second}/edit", data=clash).get_data(as_text=True))
+        self.run_sql("UPDATE events SET status = 'cancelled', cancelled_at = NOW() WHERE event_id = %s", (event_id,))
+        self.assertEqual(client.post(f"/events/{second}/edit", data=clash).status_code, 302)  # cancelled frees it
 
 
 if __name__ == "__main__":

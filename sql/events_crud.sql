@@ -17,7 +17,10 @@ SELECT @organizer, v.venue_id, c.category_id, 'CRUD Demo Concert',
        '2027-11-06 20:00:00', '2027-11-06 23:00:00'
 FROM venues v, event_categories c
 WHERE v.venue_id = 1 AND v.is_active = TRUE            -- active venue and category only
-  AND c.category_id = 1 AND c.is_active = TRUE;
+  AND c.category_id = 1 AND c.is_active = TRUE
+  AND NOT EXISTS (SELECT 1 FROM events o                 -- no other event at the venue at that time
+                  WHERE o.venue_id = v.venue_id AND o.status <> 'cancelled'
+                    AND o.start_time < '2027-11-06 23:00:00' AND o.end_time > '2027-11-06 20:00:00');
 SET @rows = ROW_COUNT();
 SET @eid = IF(@rows = 1, LAST_INSERT_ID(), NULL);
 

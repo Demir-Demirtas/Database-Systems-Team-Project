@@ -45,7 +45,7 @@
         <label class="form-label" for="category_id">Category <span class="text-danger">*</span></label>
         <select id="category_id" name="category_id" class="form-select {{ 'is-invalid' if errors.category_id }}" {{ 'disabled' if locked_schedule }}>
           <option value="">Choose…</option>
-          {% for c in categories %}<option value="{{ c.category_id }}" {{ 'selected' if form.category_id == c.category_id|string }}>{{ c.name }}</option>{% endfor %}
+          {% for c in categories %}<option value="{{ c.category_id }}" {{ 'selected' if form.category_id == c.category_id|string }}>{{ c.name }}{% if not c.is_active %} (inactive){% endif %}</option>{% endfor %}
         </select>
         {% if locked_schedule %}<input type="hidden" name="category_id" value="{{ form.category_id }}">{% endif %}
         {% if errors.category_id %}<div class="invalid-feedback">{{ errors.category_id }}</div>{% endif %}
@@ -56,7 +56,7 @@
           <option value="">Choose…</option>
           {% for city, group in venues|groupby('city') %}
             <optgroup label="{{ city }}">
-              {% for v in group %}<option value="{{ v.venue_id }}" {{ 'selected' if form.venue_id == v.venue_id|string }}>{{ v.name }}{% if v.capacity %} ({{ '{:,}'.format(v.capacity) }} seats){% endif %}</option>{% endfor %}
+              {% for v in group %}<option value="{{ v.venue_id }}" {{ 'selected' if form.venue_id == v.venue_id|string }}>{{ v.name }}{% if not v.is_active %} (inactive){% endif %}{% if v.capacity %} ({{ '{:,}'.format(v.capacity) }} seats){% endif %}</option>{% endfor %}
             </optgroup>
           {% endfor %}
         </select>

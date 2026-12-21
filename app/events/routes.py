@@ -29,15 +29,17 @@ PAGE_SIZE = 20
 DATE_INPUT = "%Y-%m-%dT%H:%M"          # <input type="datetime-local">
 MAX_PRICE = Decimal("99999999.99")    # largest value of ticket_types.price, DECIMAL(10,2)
 
-# Characters that are operators in MySQL FULLTEXT boolean mode. Left in user input they
-# change the search, and some of them ("@", "(", "+", "*", "--") make MySQL raise error 1064.
-_FULLTEXT_OPERATORS = re.compile(r'[+\-<>()~*"@]')
+# Everything except letters, digits and "_" is removed from the search text. Many characters
+# are operators in MySQL FULLTEXT boolean mode ("+", "-", "*", "(", "@", "%"...): left in the
+# input they change the search, and some make MySQL raise error 1064. Removing all of them,
+# not a list of known operators, means a character nobody thought of cannot get through.
+_FULLTEXT_OPERATORS = re.compile(r"[^\w]+")
 
 
 def search_terms(text, max_words=10):
     """Turn the user's search text into a safe boolean-mode string for MATCH ... AGAINST.
 
-    Operators are removed, words shorter than 3 letters are dropped (MySQL does not index
+    Everything but letters and digits is removed, words shorter than 3 letters are dropped (MySQL does not index
     them), and every word gets a trailing * so "rock" also finds "rocks".
     Returns "" when nothing searchable is left: then the search query adds no MATCH at all.
     The result is still passed as a %s parameter, never put into the SQL text.
@@ -547,13 +549,19 @@ def mine():
                            totals=totals)
 
 
-def _form_choices():
-    categories = query("SELECT category_id, name FROM event_categories WHERE is_active = TRUE ORDER BY name")
-    venues = query("""SELECT v.venue_id, v.name, v.city,
+def _form_choices(event=None):
+    """Active categories and venues for the form. When editing, the event's own category and venue
+    are listed too even if an admin deactivated them since, so the event can still be saved."""
+    keep_category = event["category_id"] if event else None
+    keep_venue = event["venue_id"] if event else None
+    categories = query("""SELECT category_id, name, is_active FROM event_categories
+                          WHERE is_active = TRUE OR category_id = %s ORDER BY name""", (keep_category,))
+    venues = query("""SELECT v.venue_id, v.name, v.city, v.is_active,
                              (SELECT vc.capacity FROM venue_capacities vc
                               WHERE vc.venue_id = v.venue_id AND vc.valid_from <= NOW()
                               ORDER BY vc.valid_from DESC LIMIT 1) AS capacity
-                      FROM venues v WHERE v.is_active = TRUE ORDER BY v.city, v.name""")
+                      FROM venues v WHERE v.is_active = TRUE OR v.venue_id = %s
+                      ORDER BY v.city, v.name""", (keep_venue,))
     return categories, venues
 
 
@@ -580,8 +588,10 @@ def _read_event_form():
     return form, values, errors
 
 
-def _check_place_and_time(cur, values, now, venues):
-    """Shared checks for a new schedule: future start, active venue and category, defined capacity."""
+def _check_place_and_time(cur, values, now, venues, current=None):
+    """Shared checks for a new schedule: future start, active venue and category, no other event at
+    the venue at the same time, defined capacity. `current` is the event being edited (None for a new
+    one): it is left out of the overlap check, and its own category may stay even if deactivated."""
     if values["start_time"] <= now:
         raise EventRuleError("The event must start in the future.")
     venue = venues.get(values["venue_id"])
@@ -589,8 +599,21 @@ def _check_place_and_time(cur, values, now, venues):
         raise EventRuleError("Choose an active venue.")
     category = _fetch_one(cur, "SELECT is_active FROM event_categories WHERE category_id = %s FOR SHARE",
                           (values["category_id"],))
-    if category is None or not category["is_active"]:
+    keeps_category = current is not None and current["category_id"] == values["category_id"]
+    if category is None or not (category["is_active"] or keeps_category):
         raise EventRuleError("Choose an active category.")
+    # One venue, one event at a time. The caller holds the venue row FOR UPDATE, so two requests
+    # cannot book the same slot at once. Cancelled events free their slot.
+    clash = _fetch_one(cur, """SELECT start_time, end_time FROM events
+                               WHERE venue_id = %s AND status <> 'cancelled' AND event_id <> %s
+                                 AND start_time < %s AND end_time > %s
+                               ORDER BY start_time LIMIT 1""",
+                       (values["venue_id"], current["event_id"] if current else 0,
+                        values["end_time"], values["start_time"]))
+    if clash is not None:
+        raise EventRuleError(f"{venue['name']} already has another event from "
+                             f"{clash['start_time']:%d %b %Y %H:%M} to {clash['end_time']:%d %b %Y %H:%M}. "
+                             "Choose another time or venue.")
     capacity = _capacity_at(cur, values["venue_id"], values["start_time"])
     if capacity is None:
         raise EventRuleError("This venue has no capacity defined for that date.")
@@ -651,7 +674,7 @@ def edit(event_id):
         return redirect(url_for("events.detail", event_id=event_id))
     locked_schedule = query("""SELECT 1 AS x FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
                                WHERE tt.event_id = %s LIMIT 1""", (event_id,), one=True) is not None
-    categories, venues = _form_choices()
+    categories, venues = _form_choices(event)
     form = {"title": event["title"], "description": event["description"] or "",
             "category_id": str(event["category_id"]), "venue_id": str(event["venue_id"]),
             "start_time": event["start_time"].strftime(DATE_INPUT), "end_time": event["end_time"].strftime(DATE_INPUT)}
@@ -673,7 +696,7 @@ def edit(event_id):
                         if _has_tickets(cur, event_id=event_id):
                             raise EventRuleError("Tickets have been sold: only the title and description can change. "
                                                  "Cancel the event if it cannot take place as planned.")
-                        capacity = _check_place_and_time(cur, values, _db_now(cur), locked)
+                        capacity = _check_place_and_time(cur, values, _db_now(cur), locked, current)
                         types = _quota_rows(cur, event_id)
                         total = sum(t["quota"] for t in types)
                         if total > capacity:
@@ -709,8 +732,8 @@ def publish(event_id):
             if event["status"] != "draft":
                 raise EventRuleError("Only drafts can be published.")
             values = {"venue_id": event["venue_id"], "category_id": event["category_id"],
-                      "start_time": event["start_time"]}
-            capacity = _check_place_and_time(cur, values, _db_now(cur), venues)
+                      "start_time": event["start_time"], "end_time": event["end_time"]}
+            capacity = _check_place_and_time(cur, values, _db_now(cur), venues, event)
             types = _quota_rows(cur, event_id)
             if not types:
                 raise EventRuleError("Add at least one ticket type before publishing.")
