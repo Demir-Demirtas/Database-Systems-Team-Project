@@ -3,12 +3,14 @@
 {% block title %}Check-in · {{ event.title }}{% endblock %}
 {% block content %}
 {{ styles() }}
-<a class="btn btn-link px-0 mb-2" href="{{ url_for('tickets.checkin_events') }}">&larr; My events</a>
-<h1 class="h3 mb-1">{{ event.title }}</h1>
-<p class="text-body-secondary mb-3">
+<a class="btn btn-link px-0 mb-2" href="{{ url_for('tickets.checkin_events') }}">&larr; Check-in list</a>
+<div class="dm-head">
+<h1>{{ event.title }}</h1>
+<p>
   {{ event.start_time|tickets_dt }} – {{ event.end_time|tickets_dt('%H:%M') }} · {{ event.venue }}, {{ event.city }}
   {{ checkin_badge(event.checkin_state) }}
 </p>
+</div>
 
 {% if event.checkin_state == 'not_open' %}
   <div class="alert alert-secondary">Check-in opens at {{ event.checkin_opens|tickets_dt }}.</div>

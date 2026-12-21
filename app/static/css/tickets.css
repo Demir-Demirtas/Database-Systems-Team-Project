@@ -1,15 +1,32 @@
 /* Ticket pages (owner: Salih Yiğit Dönmez). Loaded only by the templates in templates/tickets/.
-   One bold element: the ticket stub on the order page. Check-in gets a large "door mode";
-   everything else stays plain Bootstrap. */
+   Colours and headings come from the theme (theme.css). One bold element: the ticket on the order page,
+   with a marigold stub like the one in the logo. Check-in gets a large "door mode". */
+
+/* Ticket codes only: every letter and digit has the same width. Self-hosted (SIL OFL 1.1,
+   fonts/LICENSE-martian-mono.txt), so the codes look right without internet. */
+@font-face {
+  font-family: "Martian Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../fonts/martian-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Martian Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url("../fonts/martian-mono-latin-600-normal.woff2") format("woff2");
+}
 
 :root {
-  --tk-ink: #1d2b53;
-  --tk-paper: #f3f5fc;
-  --tk-stub: #e4e9f8;
-  --tk-line: #9aa6cc;
-  --tk-void: #c42e3a;
-  --tk-go: #157a4f;
-  --tk-display: "Big Shoulders Display", "Arial Narrow", sans-serif;
+  --tk-ink: var(--dm-ink);
+  --tk-paper: #fff;
+  --tk-stub: var(--dm-marigold);
+  --tk-line: #a8700a;
+  --tk-void: #b3261e;
+  --tk-go: var(--dm-teal);
+  --tk-display: var(--dm-display);
   --tk-mono: "Martian Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
@@ -36,7 +53,8 @@
   grid-template-columns: minmax(0, 1fr) 15.5rem;
   color: var(--tk-ink);
   background: var(--tk-paper);
-  border-radius: .5rem;
+  border: 1px solid var(--dm-line);
+  border-radius: .75rem;
   overflow: hidden;
 }
 
@@ -45,9 +63,9 @@
 .tk-event {
   font-family: var(--tk-display);
   font-weight: 800;
-  font-size: 2rem;
-  line-height: 1;
-  letter-spacing: .01em;
+  font-stretch: 80%;
+  font-size: 1.75rem;
+  line-height: 1.1;
   overflow-wrap: anywhere;
   margin-bottom: .5rem;
 }
@@ -79,7 +97,7 @@
   width: calc(2 * var(--tk-notch));
   height: calc(2 * var(--tk-notch));
   border-radius: 50%;
-  background: var(--bs-body-bg);
+  background: var(--dm-page);       /* the page shows through the notch */
 }
 .tk-stub::before { top: calc(-1 * var(--tk-notch)); }
 .tk-stub::after { bottom: calc(-1 * var(--tk-notch)); }
@@ -106,17 +124,18 @@
   border-radius: .25rem;
   font-family: var(--tk-display);
   font-weight: 800;
-  font-size: 1.75rem;
-  line-height: 1.1;
+  font-stretch: 75%;
+  font-size: 1.5rem;
+  line-height: 1.2;
   text-transform: uppercase;
-  letter-spacing: .06em;
+  letter-spacing: .04em;
   pointer-events: none;
   opacity: .85;
 }
 .tk-ticket.is-used .tk-stamp { color: var(--tk-ink); }
 .tk-ticket.is-void .tk-stamp { color: var(--tk-void); }
 .tk-ticket.is-void .tk-code { text-decoration: line-through; text-decoration-thickness: 2px; }
-.tk-ticket.is-void, .tk-ticket.is-used { --tk-paper: #f6f7fa; --tk-stub: #eceef3; }
+.tk-ticket.is-void, .tk-ticket.is-used { --tk-paper: #faf6f3; --tk-stub: #ece5e1; --tk-line: #a99fae; }
 .tk-ticket.is-void .tk-main, .tk-ticket.is-void .tk-code, .tk-ticket.is-used .tk-code { opacity: .55; }
 
 @media (max-width: 575.98px) {
@@ -125,17 +144,57 @@
   .tk-stub::before, .tk-stub::after { top: calc(-1 * var(--tk-notch) - 1px); bottom: auto; left: auto; }
   .tk-stub::before { left: calc(-1 * var(--tk-notch)); }
   .tk-stub::after { right: calc(-1 * var(--tk-notch)); }
-  .tk-event { font-size: 1.75rem; }
+  .tk-event { font-size: 1.5rem; }
   .tk-stamp { top: auto; bottom: 1.5rem; right: 1rem; transform: rotate(-8deg); font-size: 1.125rem; }
 }
 
 @media print {
-  .navbar, footer, .tk-no-print, main > .alert { display: none !important; }
+  .navbar, footer, .tk-no-print, main .alert-dismissible { display: none !important; }
   .tk-ticket { break-inside: avoid; border: 1px solid var(--tk-line); }
 }
 
-/* ------------------------------------------------------------ buy page */
-.tk-total { font-weight: 600; font-variant-numeric: tabular-nums; }
+/* ------------------------------------------------------------ buy page: one row per ticket type */
+.tk-buy { max-width: 52rem; }
+.tk-types { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .6rem; }
+.tk-type {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7rem 10rem 5.5rem;
+  gap: .25rem 1rem;
+  align-items: center;
+  padding: .9rem 1.1rem;
+  background: #fff;
+  border: 1px solid var(--dm-line);
+  border-radius: 1rem;
+}
+.tk-type.is-off { background: transparent; }
+.tk-type-name { font-weight: 700; color: var(--tk-ink); overflow-wrap: anywhere; }
+.tk-type-sales { font-size: .875rem; color: var(--bs-secondary-color); }
+.tk-type-price { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.tk-type-left { font-size: .875rem; text-align: right; font-variant-numeric: tabular-nums; }
+
+.tk-checkout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem 1.5rem;
+  padding: 1.1rem;
+  background: var(--dm-paper);
+  border: 1px solid var(--dm-line);
+  border-radius: 1rem;
+}
+.tk-pay { flex: 0 1 15rem; }
+.tk-total { flex: 1 1 10rem; padding-bottom: .4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 575.98px) {
+  .tk-type { grid-template-columns: minmax(0, 1fr) 5.5rem; }
+  .tk-type-left { grid-area: 2 / 1; text-align: left; }
+  .tk-type-qty { grid-area: 2 / 2; }
+  .tk-pay, .tk-total, .tk-checkout .btn, .tk-door-form .btn { flex: 1 1 100%; }
+  .tk-total { padding-bottom: 0; }
+}
+
+/* ------------------------------------------------------------ check-in list */
+.tk-open { box-shadow: inset .3rem 0 0 var(--tk-go); }
 
 /* ------------------------------------------------------------ check-in: door mode */
 .tk-door-form { max-width: 40rem; }
@@ -152,7 +211,7 @@
 
 /* The scan result is the flash message above the page; on this page it is made big enough to read
    from a step away, with a coloured edge for the result. */
-main:has(.tk-door-form) > .alert-dismissible {
+main:has(.tk-door-form) .alert-dismissible {
   font-size: 1.375rem;
   font-weight: 600;
   padding: 1.25rem 3.5rem 1.25rem 1.5rem;
@@ -160,17 +219,17 @@ main:has(.tk-door-form) > .alert-dismissible {
   border-left: .5rem solid currentColor;
   animation: tk-result .18s ease-out;
 }
-main:has(.tk-door-form) > .alert-dismissible .btn-close { top: 50%; transform: translateY(-50%); padding: 1.25rem; }
-main:has(.tk-door-form) > .alert-dismissible.alert-success { background: #e3f4ec; color: #0f5b3a; }
-main:has(.tk-door-form) > .alert-dismissible.alert-danger { background: #fbe6e8; color: #8f1d27; }
-main:has(.tk-door-form) > .alert-dismissible.alert-warning { background: #fdf1d8; color: #6b4a00; }
+main:has(.tk-door-form) .alert-dismissible .btn-close { top: 50%; transform: translateY(-50%); padding: 1.25rem; }
+main:has(.tk-door-form) .alert-dismissible.alert-success { background: #e3f4ec; color: #0f5b3a; }
+main:has(.tk-door-form) .alert-dismissible.alert-danger { background: #fbe6e8; color: #8f1d27; }
+main:has(.tk-door-form) .alert-dismissible.alert-warning { background: #fdf1d8; color: #6b4a00; }
 
 @keyframes tk-result {
   from { opacity: 0; transform: scale(.98); }
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  main:has(.tk-door-form) > .alert-dismissible { animation: none; }
+  main:has(.tk-door-form) .alert-dismissible { animation: none; }
 }
 
 .tk-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; }
@@ -182,7 +241,7 @@ main:has(.tk-door-form) > .alert-dismissible.alert-warning { background: #fdf1d8
   color: var(--tk-ink);
   font-variant-numeric: tabular-nums;
 }
-.tk-meter { height: .375rem; max-width: 40rem; margin: .5rem 0 2rem; background: var(--tk-stub); border-radius: 1rem; }
+.tk-meter { height: .375rem; max-width: 40rem; margin: .5rem 0 2rem; background: var(--bs-secondary-bg); border-radius: 1rem; }
 .tk-meter > span { display: block; height: 100%; background: var(--tk-go); border-radius: inherit; }
 
 .tk-masked { font-family: var(--tk-mono); font-size: .8125rem; color: var(--tk-ink); white-space: nowrap; }
