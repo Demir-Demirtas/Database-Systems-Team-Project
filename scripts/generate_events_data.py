@@ -17,6 +17,9 @@ matches them. Rules kept for every row (the same ones the application enforces):
 - an organizer never gets an event they bought tickets for in sql/generated_orders_data.sql (when that
   file exists), so the orders file stays valid and its generator gives the same file again
 - only active venues and categories; the total quota fits the venue capacity on the event date
+- one venue holds one event at a time: an event that would overlap another non-cancelled event at its
+  venue (also the sample events of sql/data.sql) is moved to a free venue with enough seats, in the same
+  city if possible; only its venue_id (and a city name in its title) changes, so no other file changes
 - created_at <= sales_start < sales_end <= start_time < end_time; created_at never in the future
 - drafts are always upcoming; cancelled events have cancelled_at between created_at and the start
 No database connection or password is needed.
@@ -137,6 +140,7 @@ def generate(count, rng):
     venues, capacities, categories = load_parents()
     venue_ids = [v for v, info in sorted(venues.items()) if info["active"] and v in capacities]
     type_events = {}
+    info = {}                     # event_id -> venue, times, status, city and total quota, for separate_venues()
     category_ids = [c for c, info in sorted(categories.items()) if info["active"]]
     events, types = [], []
     type_id = FIRST_TYPE_ID
@@ -173,6 +177,7 @@ def generate(count, rng):
         title = make_title(rng, category, city)
         description = " ".join(rng.sample(SENTENCES, 2))
         rng.choice(ORGANIZERS)      # kept so that every later random value stays as it was; see assign_organizers()
+        info[event_id] = {"venue": venue_id, "start": start, "end": end, "status": status, "city": city, "quota": 0}
         events.append((event_id, created,
                        f"({event_id}, @ORG@, {venue_id}, {category_id}, {q(title)}, {q(description)}, "
                        f"{dt(start)}, {dt(end)}, '{status}', {dt(created)}, {cancelled})"))
@@ -197,8 +202,55 @@ def generate(count, rng):
                 sales_end = min(sales_end, start)
             types.append(f"({type_id}, {event_id}, {q(name)}, {price:.2f}, {quota}, {dt(sales_start)}, {dt(sales_end)})")
             type_events[type_id] = event_id
+            info[event_id]["quota"] += quota
             type_id += 1
+    events = separate_venues(events, info, venues, capacities, venue_ids)
     return events, types, type_events
+
+
+def separate_venues(events, info, venues, capacities, venue_ids):
+    """Move every event that overlaps another non-cancelled event at its venue to a free venue.
+
+    The sample events of sql/data.sql are booked first, then the generated ones in ID order. A clashing
+    event goes to the first venue (by id) that is free at that time and holds its total quota on the event
+    date, in the same city if there is one, else in any city (a city name in the title follows it).
+    No random value is used, so the rest of the file is unchanged."""
+    booked = {}
+    # The sample events are read row by row: their descriptions may contain ";", which ends read_sql_rows()'s block.
+    text = (ROOT / "sql" / "data.sql").read_text(encoding="utf-8")
+    section = text[text.index("INSERT INTO events "):]
+    section = section[:section.index("INSERT INTO", 20)]
+    sample = re.findall(r"^\((\d+), \d+, (\d+), \d+, '(?:[^']|'')*', (?:'(?:[^']|'')*'|NULL), "
+                        r"'([^']+)', '([^']+)', '(\w+)'", section, re.M)
+    for _, venue, start, end, status in sample:
+        if status != "cancelled":
+            booked.setdefault(int(venue), []).append(
+                (datetime.strptime(start, "%Y-%m-%d %H:%M:%S"), datetime.strptime(end, "%Y-%m-%d %H:%M:%S")))
+    if len(sample) != 30:
+        raise SystemExit(f"expected the 30 sample events of sql/data.sql, read {len(sample)}")
+
+    def free(venue, start, end):
+        return all(not (s < end and e > start) for s, e in booked.get(venue, []))
+
+    rows = []
+    for event_id, created, row in events:
+        e = info[event_id]
+        if e["status"] != "cancelled":
+            if not free(e["venue"], e["start"], e["end"]):
+                need = max(e["quota"], 20)
+                fits = [v for v in venue_ids if free(v, e["start"], e["end"])
+                        and (capacity_on(capacities[v], e["start"]) or 0) >= need]
+                choice = next((v for v in fits if venues[v]["city"] == e["city"]), fits[0])
+                row = row.replace(f"({event_id}, @ORG@, {e['venue']}, ", f"({event_id}, @ORG@, {choice}, ", 1)
+                new_city = venues[choice]["city"]
+                if new_city != e["city"]:
+                    head, rest = row.split(", ", 5)[:5], row.split(", ", 5)[5]   # rest starts with the title
+                    title_end = re.match(r"'(?:[^']|'')*'", rest).end()
+                    row = ", ".join(head) + ", " + rest[:title_end].replace(e["city"], new_city) + rest[title_end:]
+                e["venue"] = choice
+            booked.setdefault(e["venue"], []).append((e["start"], e["end"]))
+        rows.append((event_id, created, row))
+    return rows
 
 
 def load_organizers():
