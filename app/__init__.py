@@ -34,4 +34,9 @@ def create_app(config_class=Config):
     def not_found(_e):
         return render_template("errors/404.html"), 404
 
+    @app.errorhandler(500)
+    def server_error(_e):
+        # a plain page instead of a stack trace; the error itself is still written to the log
+        return render_template("errors/500.html"), 500
+
     return app

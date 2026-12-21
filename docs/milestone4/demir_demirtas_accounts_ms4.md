@@ -337,21 +337,24 @@ UPDATE users SET role = 'attendee' WHERE user_id = %s AND role = 'organizer';
 
 #### D: delete the account (FR-03) — `delete_account()`, query Q-04
 
-The user confirms with the password. The account cannot be closed while the user has upcoming or ongoing
-published events or paid tickets for them (`_check_can_leave`). Then Q-04 decides, inside a transaction
-with the user row locked, between a real DELETE and anonymization:
+The user confirms with the password. In one transaction the user row is locked first (`FOR UPDATE`), then
+`_lock_for_leaving` checks that the user has no upcoming or ongoing published events and no paid tickets for
+them. Because a ticket purchase and a new event lock the same user row first, neither can happen between
+this check and the change. Then Q-04 decides between a real DELETE and anonymization:
 
 - nothing refers to the user → `DELETE FROM users …`; the applications, the profile, follows and
   favorites go with ON DELETE CASCADE;
 - the user has orders, venues, events or review decisions, which other members' reports and foreign keys
   (ON DELETE RESTRICT) need → follows, favorites and pending applications are deleted, an approved profile
-  is revoked, and the personal data in `users` is replaced (anonymized e-mail and name, random password
-  hash, inactive, `deleted_at`).
+  is revoked, and the personal data is replaced: in `users` the e-mail, name and password hash (random),
+  inactive, `deleted_at`; in `organizer_profiles` and every `organizer_applications` row the description,
+  website and phone become NULL and the organization name becomes "Deleted organizer #id", so the real
+  name is free for others. The anonymized e-mail is under the reserved `.invalid` domain, which nobody can
+  register, so it can never clash with a real account.
 
 ```python
-with transaction() as cur:
-    cur.execute("SELECT user_id FROM users WHERE user_id = %s FOR UPDATE", (uid,))
-    cur.fetchall()
+with _fresh_transaction() as cur:
+    _lock_for_leaving(cur, uid)            # SELECT … FOR UPDATE on the user row, then the checks
     cur.execute(CAN_HARD_DELETE, (uid, uid, uid, uid))                 # Q-04
     if cur.fetchone()["can_hard_delete"]:
         cur.execute("DELETE FROM users WHERE user_id = %s", (uid,))
@@ -361,6 +364,10 @@ with transaction() as cur:
         cur.execute("DELETE FROM organizer_applications WHERE user_id = %s AND status = 'pending'", (uid,))
         cur.execute("UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
                     "WHERE user_id = %s AND status = 'approved'", (uid,))
+        for table in ("organizer_profiles", "organizer_applications"):
+            cur.execute(f"UPDATE {table} SET organization_name = CONCAT(%s, ' #', user_id), "
+                        "description = NULL, website = NULL, contact_phone = NULL WHERE user_id = %s",
+                        (DELETED_ORGANIZER, uid))
         cur.execute("UPDATE users SET email = CONCAT('deleted-', user_id, '@deleted.invalid'), "
                     "full_name = 'Deleted user', password_hash = %s, role = 'attendee', "
                     "is_active = FALSE, deleted_at = NOW() WHERE user_id = %s",
@@ -456,7 +463,8 @@ pending applications, so no approval rate yet.*
 SELECT op.user_id, op.organization_name, op.website,
        (SELECT COUNT(*) FROM events e WHERE e.organizer_id = op.user_id
         AND e.status = 'published' AND e.start_time > NOW()) AS upcoming_events,
-       (SELECT COUNT(*) FROM follows f WHERE f.organizer_id = op.user_id) AS followers
+       (SELECT COUNT(*) FROM follows f JOIN users fu ON fu.user_id = f.user_id AND fu.is_active = TRUE
+        WHERE f.organizer_id = op.user_id) AS followers
 FROM organizer_profiles op JOIN users u ON u.user_id = op.user_id
 WHERE op.status = 'approved' AND u.is_active = TRUE
 ORDER BY followers DESC, op.organization_name
@@ -465,7 +473,8 @@ LIMIT %s;
 
 Logic: only approved organizers whose account is active; revoked ones never appear. Each count is a
 separate correlated subquery, because joining both `events` and `follows` would multiply the rows
-(followers × events). Input: the list size (10). The page is public and links each organizer to the
+(followers × events). Only followers whose account is active are counted, the same rule as the social
+module's pages and the home page, so a suspended follower does not change the number on one page only. Input: the list size (10). The page is public and links each organizer to the
 social module's organizer page, where a logged-in user can follow them.
 
 ![Figure 21](screenshots/accounts_q03_db.png)
@@ -531,7 +540,7 @@ on a consistent database: no rows. It is also run at the end of the accounts tes
 | `app/templates/base.html` | Shared layout; role-based menu entries (Organizers, Applications, Statistics, Become an organizer) |
 | `sql/accounts_crud.sql`, `sql/accounts_queries.sql` | The module's CRUD statements and Q-01–Q-05, runnable in the MySQL client |
 | `scripts/generate_users_data.py` | Generates `sql/generated_users_data.sql` (Section 6.2) |
-| `tests/test_accounts_module.py` | 145 checks: constraints, life cycle, concurrency, every page |
+| `tests/test_accounts_module.py` | 153 checks: constraints, life cycle, concurrency (also closing an account during a purchase), every page, the 500 page |
 
 ### 5.2 Transactions and raw SQL
 
@@ -642,7 +651,7 @@ application, and every page of the module with the three roles (including CSRF, 
 input, Q-02 totals against SQL, revoked organizers missing from Q-03).
 
 ![Figure 28](screenshots/accounts_tests.png)
-*Figure 28. The accounts tests: 6 test functions, 145 checks, all passing.*
+*Figure 28. The accounts tests: 6 test functions, 153 checks, all passing.*
 
 ## 7. Individual contribution
 

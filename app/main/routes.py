@@ -56,7 +56,8 @@ TOTALS = """SELECT COUNT(*) AS events, COUNT(DISTINCT v.city) AS cities,
                    COUNT(DISTINCT e.organizer_id) AS organizers """ + PUBLIC_EVENTS
 
 TOP_ORGANIZERS = """SELECT op.user_id, op.organization_name,
-                           (SELECT COUNT(*) FROM follows f WHERE f.organizer_id = op.user_id) AS followers,
+                           (SELECT COUNT(*) FROM follows f JOIN users fu ON fu.user_id = f.user_id AND fu.is_active = TRUE
+                             WHERE f.organizer_id = op.user_id) AS followers,   -- same rule as the social pages
                            (SELECT COUNT(*) FROM events e WHERE e.organizer_id = op.user_id
                                AND e.status = 'published' AND e.start_time > NOW()) AS upcoming_events
                     FROM organizer_profiles op JOIN users u ON u.user_id = op.user_id
