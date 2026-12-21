@@ -131,8 +131,19 @@
                 <input type="hidden" name="csrf_token" value="{{ events_csrf_token() }}">
                 <button class="btn btn-outline-danger btn-sm">Delete</button>
               </form>
+            {% else %}
+              <button class="btn btn-outline-secondary btn-sm" type="button" disabled aria-describedby="delete-reason">Delete</button>
             {% endif %}
           </div>
+          {% if has_tickets %}
+            {% set paid = ticket_rows.paid|int %}{% set other = ticket_rows.total|int - paid %}
+            <p id="delete-reason" class="small text-body-secondary mt-2 mb-0">
+              Can't be deleted:
+              {% if paid %}{{ paid }} ticket{{ 's' if paid != 1 }} sold{% if other %}, and {{ other }} from cancelled orders{% endif %}.
+              {% else %}{{ other }} ticket{{ 's' if other != 1 }} from cancelled orders {{ 'are' if other != 1 else 'is' }} kept in the buyers' order history.{% endif %}
+              {% if event.status == 'published' and event.upcoming %}Cancel the event instead.{% endif %}
+            </p>
+          {% endif %}
           {% if event.status == 'draft' and not types %}<p class="small text-body-secondary mt-2 mb-0">Add at least one ticket type before publishing.</p>{% endif %}
         </div>
       </div>

@@ -393,8 +393,13 @@ def detail(event_id):
                      ORDER BY tt.price, tt.ticket_type_id""", (event_id,))
     capacity = query("""SELECT capacity FROM venue_capacities WHERE venue_id = %s AND valid_from <= %s
                         ORDER BY valid_from DESC LIMIT 1""", (event["venue_id"], event["start_time"]), one=True)
-    sold = query("""SELECT COUNT(*) AS n FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
-                    WHERE tt.event_id = %s""", (event_id,), one=True)["n"]
+    # Every ticket row blocks deleting (FR-10), also those of cancelled orders: the buyers' order history
+    # keeps pointing at the event. Split by order status so the page can say why Delete is unavailable.
+    ticket_rows = query("""SELECT COUNT(*) AS total, COALESCE(SUM(o.status = 'paid'), 0) AS paid
+                           FROM tickets t
+                           JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                           JOIN orders o        ON o.order_id = t.order_id
+                           WHERE tt.event_id = %s""", (event_id,), one=True)
     # Link to the purchase page of the ticketing module (FR-13) once that module provides it.
     buy_url = None
     if any(t["sale_state"] == "on_sale" for t in types):
@@ -421,7 +426,8 @@ def detail(event_id):
         stats = {"sold": sum(t["quota"] - t["remaining"] for t in types), "seats": sum(t["quota"] for t in types),
                  "revenue": sum((t["quota"] - t["remaining"]) * t["price"] for t in types)}
     return render_template("events/detail.html", event=event, types=types, is_owner=is_owner,
-                           capacity=capacity["capacity"] if capacity else None, has_tickets=sold > 0,
+                           capacity=capacity["capacity"] if capacity else None, has_tickets=ticket_rows["total"] > 0,
+                           ticket_rows=ticket_rows,
                            buy_url=buy_url, similar=similar, from_organizer=from_organizer, stats=stats,
                            now=_db_now())
 
