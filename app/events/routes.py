@@ -594,10 +594,11 @@ def _read_event_form():
     return form, values, errors
 
 
-def _check_place_and_time(cur, values, now, venues, current=None):
+def _check_place_and_time(cur, values, now, venues, current=None, keep_inactive_category=False):
     """Shared checks for a new schedule: future start, active venue and category, no other event at
-    the venue at the same time, defined capacity. `current` is the event being edited (None for a new
-    one): it is left out of the overlap check, and its own category may stay even if deactivated."""
+    the venue at the same time, defined capacity. `current` is the event itself (None for a new one):
+    it is left out of the overlap check. Only an edit passes keep_inactive_category=True, so an event
+    may keep its own category after an admin deactivated it; publishing still needs an active one."""
     if values["start_time"] <= now:
         raise EventRuleError("The event must start in the future.")
     venue = venues.get(values["venue_id"])
@@ -605,7 +606,8 @@ def _check_place_and_time(cur, values, now, venues, current=None):
         raise EventRuleError("Choose an active venue.")
     category = _fetch_one(cur, "SELECT is_active FROM event_categories WHERE category_id = %s FOR SHARE",
                           (values["category_id"],))
-    keeps_category = current is not None and current["category_id"] == values["category_id"]
+    keeps_category = (keep_inactive_category and current is not None
+                      and current["category_id"] == values["category_id"])
     if category is None or not (category["is_active"] or keeps_category):
         raise EventRuleError("Choose an active category.")
     # One venue, one event at a time. The caller holds the venue row FOR UPDATE, so two requests
@@ -702,7 +704,8 @@ def edit(event_id):
                         if _has_tickets(cur, event_id=event_id):
                             raise EventRuleError("Tickets have been sold: only the title and description can change. "
                                                  "Cancel the event if it cannot take place as planned.")
-                        capacity = _check_place_and_time(cur, values, _db_now(cur), locked, current)
+                        capacity = _check_place_and_time(cur, values, _db_now(cur), locked, current,
+                                                         keep_inactive_category=True)
                         types = _quota_rows(cur, event_id)
                         total = sum(t["quota"] for t in types)
                         if total > capacity:
@@ -781,6 +784,11 @@ def cancel(event_id):
                 raise EventRuleError("Guests have already been checked in, so this event can no longer be cancelled.")
             cur.execute("""UPDATE events SET status = 'cancelled', cancelled_at = NOW()
                            WHERE event_id = %s AND status = 'published' AND start_time > NOW()""", (event_id,))
+            # NOW() is read again by this statement: if the start passed since the check above, no row
+            # changed. Stop here, so the orders below are not cancelled for an event that stays published
+            # (the exception rolls the whole transaction back).
+            if cur.rowcount != 1:
+                raise EventRuleError("An event that has already started cannot be cancelled.")
             cur.execute("""UPDATE orders o
                            SET o.status = 'cancelled', o.cancelled_at = GREATEST(NOW(), o.created_at)
                            WHERE o.status = 'paid'

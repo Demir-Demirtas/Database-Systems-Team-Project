@@ -10,6 +10,7 @@ from uuid import uuid4
 import re
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app
@@ -394,6 +395,37 @@ class EventsModule(unittest.TestCase):
                       client.post(f"/events/{second}/edit", data=clash).get_data(as_text=True))
         self.run_sql("UPDATE events SET status = 'cancelled', cancelled_at = NOW() WHERE event_id = %s", (event_id,))
         self.assertEqual(client.post(f"/events/{second}/edit", data=clash).status_code, 302)  # cancelled frees it
+
+    def test_publish_needs_an_active_category(self):
+        client = self.login(ORGANIZER)
+        event_id, start = self.create_draft(client)                     # category 1
+        self.assertEqual(self.add_type(client, event_id, start).status_code, 302)
+        self.run_sql("UPDATE event_categories SET is_active = FALSE WHERE category_id = 1")
+        self.addCleanup(self.run_sql, "UPDATE event_categories SET is_active = TRUE WHERE category_id = 1")
+        page = client.post(f"/events/{event_id}/publish", data={"csrf_token": client.csrf},
+                           follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Choose an active category", page)
+        self.assertEqual(self.sql("SELECT status FROM events WHERE event_id = %s", (event_id,), one=True)["status"],
+                         "draft")
+
+    def test_cancel_changes_nothing_if_the_event_started_meanwhile(self):
+        """The start passes between the check and the UPDATE: no order may be cancelled."""
+        event = self.sql("SELECT start_time FROM events WHERE event_id = 13", one=True)
+        paid = lambda: self.sql("""SELECT COUNT(*) AS n FROM orders o WHERE o.status = 'paid' AND EXISTS
+                                   (SELECT 1 FROM tickets t JOIN ticket_types tt ON tt.ticket_type_id = t.ticket_type_id
+                                    WHERE t.order_id = o.order_id AND tt.event_id = 13)""", one=True)["n"]
+        before = paid()
+        self.assertGreater(before, 0)
+        client = self.login(ORGANIZER)
+        self.run_sql("UPDATE events SET start_time = NOW() - INTERVAL 1 MINUTE WHERE event_id = 13")
+        self.addCleanup(self.run_sql, "UPDATE events SET start_time = %s WHERE event_id = 13", (event["start_time"],))
+        # The first check sees an earlier clock, as if the request had started a moment before the event.
+        with mock.patch("app.events.routes._db_now", return_value=self.db_now() - timedelta(hours=1)):
+            page = client.post("/events/13/cancel", data={"csrf_token": client.csrf},
+                               follow_redirects=True).get_data(as_text=True)
+        self.assertIn("already started", page)
+        self.assertEqual(self.sql("SELECT status FROM events WHERE event_id = 13", one=True)["status"], "published")
+        self.assertEqual(paid(), before)
 
 
 if __name__ == "__main__":
