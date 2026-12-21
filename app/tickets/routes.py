@@ -199,7 +199,16 @@ WHERE t.ticket_type_id IN ({marks})
 GROUP BY t.ticket_type_id
 FOR SHARE"""
 
-# 6. Insert the order and one row per ticket.
+# 6. Check the times again. NOW() is the time a statement started, so steps 2 and 4 may have waited
+#    for a lock while the event started or the sale ended. No other purchase can hold these rows now.
+STILL_OPEN = """SELECT MIN(e.start_time > NOW()) AS upcoming,
+       MIN(NOW() BETWEEN tt.sales_start AND tt.sales_end) AS on_sale
+FROM ticket_types tt
+JOIN events e ON e.event_id = tt.event_id
+WHERE tt.ticket_type_id IN ({marks})
+FOR SHARE"""
+
+# 7. Insert the order and one row per ticket.
 INSERT_ORDER = "INSERT INTO orders (user_id, payment_method) VALUES (%s, %s)"
 INSERT_TICKET = "INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s)"
 
@@ -588,6 +597,12 @@ def _place_order(uid, event_id, items, method, after_order, seen_prices):
             method = "free"
         elif method not in PAYMENT_METHODS:
             raise PurchaseError("Choose a payment method.")
+
+        now = _one(cur, STILL_OPEN.format(marks=marks), ids)
+        if not now["upcoming"]:
+            raise PurchaseError("This event has already started.")
+        if not now["on_sale"]:
+            raise PurchaseError("The tickets are not on sale at the moment.")
 
         cur.execute(INSERT_ORDER, (uid, method))
         order_id = cur.lastrowid

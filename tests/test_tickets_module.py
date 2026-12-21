@@ -895,6 +895,48 @@ def test_last_seats_are_not_sold_twice(app, fx):
     assert remaining(fx["RACE"]) == 0, "sold out, not oversold"
 
 
+@pytest.mark.parametrize("sales_end, start, message", [
+    ("4 SECOND", "1 DAY", "The tickets are not on sale at the moment"),
+    ("1 DAY", "4 SECOND", "This event has already started"),
+], ids=["sales end", "event start"])
+def test_deadline_passes_while_the_purchase_waits(app, fx, sales_end, start, message):
+    """NOW() is the time a statement started, so a purchase that waits for a lock across the deadline
+    has read "on sale". The times are checked again before the order is stored."""
+    buyer = login(app, 25)
+    token = csrf(buyer, f"/tickets/buy/{fx['SALE']}")
+    q(f"""INSERT INTO events (organizer_id, venue_id, category_id, title, start_time, end_time, status, created_at)
+          VALUES (9, 2, 1, 'Deadline', NOW() + INTERVAL {start}, NOW() + INTERVAL 2 DAY, 'published',
+                  NOW() - INTERVAL 2 DAY)""")
+    event_id = one("SELECT MAX(event_id) FROM events")
+    q(f"""INSERT INTO ticket_types (event_id, name, price, quota, sales_start, sales_end)
+          VALUES (%s, 'General', 40, 10, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL {sales_end})""", (event_id,))
+    type_id = one("SELECT MAX(ticket_type_id) FROM ticket_types")
+    deadline = """SELECT NOW() > LEAST(e.start_time, tt.sales_end) FROM events e
+                  JOIN ticket_types tt ON tt.event_id = e.event_id WHERE e.event_id = %s"""
+    waiting = "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_query LIKE '%FROM ticket_types%FOR UPDATE'"
+    n, result = order_count(), []
+
+    blocker = connect(TEST_DB, autocommit=False)                       # another transaction holds the ticket type
+    try:
+        cur = blocker.cursor()
+        cur.execute("SELECT 1 FROM ticket_types WHERE ticket_type_id = %s FOR UPDATE", (type_id,))
+        cur.fetchall()
+        thread = threading.Thread(target=lambda: result.append(buy_types(buyer, event_id, token, {type_id: "1"})))
+        thread.start()
+        while not one(waiting) and not one(deadline, (event_id,)):
+            time.sleep(0.05)
+        assert not one(deadline, (event_id,)), "the purchase must be waiting before the deadline"
+        while not one(deadline, (event_id,)):
+            time.sleep(0.1)
+    finally:
+        blocker.rollback()
+        blocker.close()
+    thread.join()
+    assert message in text_of(result[0])
+    assert order_count() == n, "no order after the deadline"
+    q("DELETE FROM events WHERE event_id = %s", (event_id,))
+
+
 def test_double_click_books_once(app, fx):
     """The same form sent three times at once (a double click, from three sessions of one user)."""
     clients = [login(app, 24) for _ in range(3)]
