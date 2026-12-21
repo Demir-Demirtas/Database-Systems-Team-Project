@@ -208,7 +208,15 @@ WHERE t.ticket_type_id IN (%s, %s)
 GROUP BY t.ticket_type_id
 FOR SHARE;
 
--- 6. one order, and one row per ticket
+-- 6. check the times again: steps 2 and 4 may have waited for a lock past the deadline
+SELECT MIN(e.start_time > NOW()) AS upcoming,
+       MIN(NOW() BETWEEN tt.sales_start AND tt.sales_end) AS on_sale
+FROM ticket_types tt
+JOIN events e ON e.event_id = tt.event_id
+WHERE tt.ticket_type_id IN (%s, %s)
+FOR SHARE;
+
+-- 7. one order, and one row per ticket
 INSERT INTO orders (user_id, payment_method) VALUES (%s, %s);
 INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (%s, %s, %s);
 ```
@@ -473,7 +481,7 @@ Output for organizer 9:
 | Pages | `app/templates/tickets/`: `index`, `order`, `buy`, `checkin_events`, `checkin`, `_macros` |
 | Raw SQL | `sql/orders_crud.sql`, `sql/orders_queries.sql` |
 | Data generators | `scripts/generate_orders_data.py`, `scripts/generate_bulk_orders_data.py` |
-| Tests | `tests/test_tickets_module.py` (82 tests) |
+| Tests | `tests/test_tickets_module.py` (84 tests) |
 
 ### 5.2 Transactions and raw SQL
 
@@ -589,6 +597,7 @@ event, and check-ins only for paid orders.
 | **Deadlock.** The limit of 10 tickets per person first used a locking read on `orders`. It also locked index gaps next to other users' orders, and parallel purchases ended in a deadlock. | The purchase first locks the buyer's own `users` row; the count after that is a plain read. All operations take locks in the same order: buyer, event, ticket types, order, tickets. | No deadlock in the parallel tests. If one still happens, the user is asked to try again. |
 | **Double click.** A form sent twice created two orders. | The form carries the buyer's newest order id. If a newer order for the event exists, the form was already used. | The same form sent three times at once creates one order. |
 | **Price change.** An organizer could change the price while a buyer had the page open. | The form carries the prices the buyer saw, and the transaction compares them with the current ones. | Nothing is booked at a price the buyer did not see. |
+| **Deadline during a purchase.** `NOW()` is the time a statement started. A purchase that waited for a lock while the sale ended or the event started was still accepted. | The transaction checks both times again just before it inserts the order, when it already holds all the locks. | A purchase held until after the deadline is refused and nothing is stored. |
 | **One ticket used twice (NFR-08).** | Check-in is one conditional UPDATE that changes 1 row or 0 rows. | 4 people scanning one ticket at once: 1 admitted, 3 "already used". |
 | **Slow pages after loading the full data (NFR-05).** The organizer's check-in page took about 5 seconds, once 9.6 seconds. MySQL's statistics still described the small sample data (80 tickets instead of 99,707), so it read the whole tickets table for each event instead of using the index. | `generated_orders_data.sql` now ends with `ANALYZE TABLE`, which refreshes the statistics. | All ticketing pages open in under 0.2 seconds. A test loads the full data and fails if a page needs 1 second or more. |
 
@@ -612,7 +621,7 @@ warm-up request. The users, events and organizers with the most rows were chosen
 
 #### Tests
 
-`tests/test_tickets_module.py` has 82 tests, and all pass:
+`tests/test_tickets_module.py` has 84 tests, and all pass:
 
 | Group | Tests |
 |---|---|
@@ -621,7 +630,7 @@ warm-up request. The users, events and organizers with the most rows were chosen
 | Bulk data rules, volume and page speed | 18 |
 | SQL files | 2 |
 | Routes, rules and access | 32 |
-| Simultaneous requests | 4 |
+| Simultaneous requests | 6 |
 
 ## 7. Individual contribution
 
@@ -652,4 +661,4 @@ has 15 orders, 3 of them cancelled.
 | T-9 | Check-in of a new event, first scan | Ticket admitted | 4.2 U | [`tickets_checkin_ok.png`](screenshots/tickets_checkin_ok.png) |
 | T-10 | The same code again | "already used" | 4.2 U | [`tickets_checkin_used.png`](screenshots/tickets_checkin_used.png) |
 | T-11 | `/tickets/checkin` as an attendee | Access denied (403) | 5.5 | [`tickets_forbidden.png`](screenshots/tickets_forbidden.png) |
-| T-12 | Terminal | 82 passed tests | 6.3 | [`tickets_tests.png`](screenshots/tickets_tests.png) |
+| T-12 | Terminal | 84 passed tests | 6.3 | [`tickets_tests.png`](screenshots/tickets_tests.png) |
