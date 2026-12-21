@@ -30010,3 +30010,7 @@ INSERT INTO favorites (user_id, event_id, created_at) VALUES
  (3040, 4619, '2026-12-05 23:59:00');
 
 COMMIT;
+
+-- Refresh the index statistics. Without this MySQL still expects the few rows of data.sql
+-- and chooses worse plans for the social pages until the statistics are updated (NFR-05).
+ANALYZE TABLE follows, favorites;

@@ -23,6 +23,7 @@ from mysql.connector import Error, IntegrityError
 from werkzeug.routing import BuildError
 
 from ..auth.decorators import login_required, role_required
+from ..auth.routes import safe_next
 from ..db import query, transaction
 
 bp = Blueprint("social", __name__)
@@ -275,9 +276,9 @@ def _paged(sql, params, page):
 
 
 def _back(default_endpoint, **values):
-    """Return to the page the form was on (only local paths), else to a default page."""
-    target = request.form.get("next", "")
-    if target.startswith("/") and not target.startswith("//") and "\\" not in target:
+    """Return to the page the form was on (only paths on this site, see safe_next), else to a default page."""
+    target = safe_next(request.form.get("next", ""))
+    if target:
         return redirect(target)
     return redirect(url_for(default_endpoint, **values))
 
