@@ -1,18 +1,23 @@
 """Accounts & authentication — owner: Demir Demirtaş (FR-01 … FR-04, FR-07, NFR-01, NFR-02)."""
 import re
 import secrets
+from contextlib import contextmanager
 from datetime import date, datetime
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
-from mysql.connector import IntegrityError
+from mysql.connector import Error, IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from ..db import execute, query, transaction
+from ..db import execute, get_db, query, transaction
 from .decorators import login_required, role_required
 
 bp = Blueprint("auth", __name__)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Deleted accounts get an address under the reserved .invalid domain (RFC 2606), and a deleted
+# organizer's profile gets this name. Nobody can register or apply with them, so they never clash.
+RESERVED_EMAIL_SUFFIX = ".invalid"
+DELETED_ORGANIZER = "Deleted organizer"
 # Column sizes of sql/schema.sql; longer input is refused with a message instead of a MySQL error.
 NAME_MAX, EMAIL_MAX, PHONE_MAX = 100, 255, 20
 # POST routes that do not act on a logged-in account (the other modules' tests log in without a token).
@@ -93,7 +98,7 @@ def register():
             errors["full_name"] = f"Full name can be at most {NAME_MAX} characters."
         if len(form["email"]) > EMAIL_MAX:
             errors["email"] = f"The e-mail address can be at most {EMAIL_MAX} characters."
-        elif not EMAIL_RE.match(form["email"]):
+        elif not EMAIL_RE.match(form["email"]) or form["email"].endswith(RESERVED_EMAIL_SUFFIX):
             errors["email"] = "Enter a valid e-mail address."
         if len(password) < 8:
             errors["password"] = "Password must be at least 8 characters."
@@ -109,6 +114,8 @@ def register():
                 )
             except IntegrityError:
                 errors["email"] = "This e-mail address is already registered."
+            except Error:               # e.g. a CHECK constraint the checks above did not foresee
+                errors["email"] = "The account could not be created. Please check the fields and try again."
             else:
                 flash("Registration successful. You can now log in.", "success")
                 return redirect(url_for("auth.login"))
@@ -249,30 +256,60 @@ def change_password():
     return redirect(url_for("auth.account"))
 
 
-def _check_can_leave(uid):
-    """Return an error message if the account may not be deactivated or deleted, else None."""
+class LeaveRefused(Exception):
+    """The account may not be deactivated or deleted now; args[0] is the message for the user."""
+
+
+@contextmanager
+def _fresh_transaction():
+    """A transaction that sees the latest committed rows. The SELECT of refresh_session_user left a
+    read snapshot open on this connection; committing first ends it."""
+    get_db().commit()
+    with transaction() as cur:
+        yield cur
+
+
+def _lock_for_leaving(cur, uid):
+    """Lock the user row, then check that the account may close (FR-03).
+
+    The checks run inside the same transaction as the update, after the lock: a ticket purchase
+    (tickets module) and a new or published event (events module) lock the same user row first,
+    so none of them can slip in between this check and the deactivation or deletion."""
+    cur.execute("SELECT user_id FROM users WHERE user_id = %s FOR UPDATE", (uid,))
+    cur.fetchall()
     if session.get("role") == "admin":
-        return "Administrator accounts cannot be closed from this page."
-    if query(UPCOMING_EVENTS, (uid,), one=True)["n"] > 0:
-        return "You still have upcoming or ongoing published events. Cancel them or wait until they end."
-    if query(UPCOMING_PAID_ORDERS, (uid,), one=True)["n"] > 0:
+        raise LeaveRefused("Administrator accounts cannot be closed from this page.")
+    cur.execute(UPCOMING_EVENTS, (uid,))
+    if cur.fetchone()["n"] > 0:
+        raise LeaveRefused("You still have upcoming or ongoing published events. Cancel them or wait until they end.")
+    cur.execute(UPCOMING_PAID_ORDERS, (uid,))
+    if cur.fetchone()["n"] > 0:
         # the seats would stay taken by an account that can no longer show its ticket codes
-        return "You have paid orders for upcoming events. Cancel them under My tickets first."
-    return None
+        raise LeaveRefused("You have paid orders for upcoming events. Cancel them under My tickets first.")
+
+
+def _password_ok(uid):
+    row = query("SELECT password_hash FROM users WHERE user_id = %s", (uid,), one=True)
+    return row is not None and check_password_hash(row["password_hash"], request.form.get("password", ""))
 
 
 @bp.route("/account/deactivate", methods=["POST"])
 @login_required
 def deactivate():
     uid = session["user_id"]
-    row = query("SELECT password_hash FROM users WHERE user_id = %s", (uid,), one=True)
-    error = _check_can_leave(uid)
-    if not check_password_hash(row["password_hash"], request.form.get("password", "")):
-        error = "Password is not correct."
-    if error:
-        flash(error, "danger")
+    if not _password_ok(uid):
+        flash("Password is not correct.", "danger")
         return redirect(url_for("auth.account"))
-    execute("UPDATE users SET is_active = FALSE WHERE user_id = %s", (uid,))
+    try:
+        with _fresh_transaction() as cur:
+            _lock_for_leaving(cur, uid)
+            cur.execute("UPDATE users SET is_active = FALSE WHERE user_id = %s", (uid,))
+    except LeaveRefused as e:
+        flash(str(e), "danger")
+        return redirect(url_for("auth.account"))
+    except Error:
+        flash("The account could not be deactivated. Please try again.", "danger")
+        return redirect(url_for("auth.account"))
     session.clear()
     flash("Your account has been deactivated. Contact an administrator to re-activate it.", "info")
     return redirect(url_for("main.index"))
@@ -284,35 +321,42 @@ def delete_account():
     """FR-03: delete the row if nothing refers to it (Q-04), otherwise anonymize it.
 
     Orders, tickets and past events must stay for the organizers' sales reports,
-    so an account that has them keeps its row with the personal data removed.
+    so an account that has them keeps its row with the personal data removed: name, e-mail,
+    password, and the organizer's contact details in the profile and in every application.
     """
     uid = session["user_id"]
-    row = query("SELECT password_hash FROM users WHERE user_id = %s", (uid,), one=True)
-    error = _check_can_leave(uid)
-    if not check_password_hash(row["password_hash"], request.form.get("password", "")):
-        error = "Password is not correct."
-    if error:
-        flash(error, "danger")
+    if not _password_ok(uid):
+        flash("Password is not correct.", "danger")
         return redirect(url_for("auth.account"))
-
-    with transaction() as cur:
-        cur.execute("SELECT user_id FROM users WHERE user_id = %s FOR UPDATE", (uid,))
-        cur.fetchall()
-        cur.execute(CAN_HARD_DELETE, (uid, uid, uid, uid))
-        if cur.fetchone()["can_hard_delete"]:
-            # applications, profile, follows and favorites go with ON DELETE CASCADE
-            cur.execute("DELETE FROM users WHERE user_id = %s", (uid,))
-        else:
-            cur.execute("DELETE FROM follows WHERE user_id = %s OR organizer_id = %s", (uid, uid))
-            cur.execute("DELETE FROM favorites WHERE user_id = %s", (uid,))
-            cur.execute("DELETE FROM organizer_applications WHERE user_id = %s AND status = 'pending'", (uid,))
-            cur.execute("UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
-                        "WHERE user_id = %s AND status = 'approved'", (uid,))
-            cur.execute(
-                "UPDATE users SET email = CONCAT('deleted-', user_id, '@deleted.invalid'), "
-                "full_name = 'Deleted user', password_hash = %s, role = 'attendee', "
-                "is_active = FALSE, deleted_at = NOW() WHERE user_id = %s",
-                (generate_password_hash(secrets.token_urlsafe(32)), uid))
+    try:
+        with _fresh_transaction() as cur:
+            _lock_for_leaving(cur, uid)
+            cur.execute(CAN_HARD_DELETE, (uid, uid, uid, uid))
+            if cur.fetchone()["can_hard_delete"]:
+                # applications, profile, follows and favorites go with ON DELETE CASCADE
+                cur.execute("DELETE FROM users WHERE user_id = %s", (uid,))
+            else:
+                cur.execute("DELETE FROM follows WHERE user_id = %s OR organizer_id = %s", (uid, uid))
+                cur.execute("DELETE FROM favorites WHERE user_id = %s", (uid,))
+                cur.execute("DELETE FROM organizer_applications WHERE user_id = %s AND status = 'pending'", (uid,))
+                cur.execute("UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
+                            "WHERE user_id = %s AND status = 'approved'", (uid,))
+                # the organization name is freed for others; past events show "Deleted organizer #id"
+                for table in ("organizer_profiles", "organizer_applications"):
+                    cur.execute(f"UPDATE {table} SET organization_name = CONCAT(%s, ' #', user_id), "
+                                "description = NULL, website = NULL, contact_phone = NULL WHERE user_id = %s",
+                                (DELETED_ORGANIZER, uid))
+                cur.execute(
+                    "UPDATE users SET email = CONCAT('deleted-', user_id, '@deleted.invalid'), "
+                    "full_name = 'Deleted user', password_hash = %s, role = 'attendee', "
+                    "is_active = FALSE, deleted_at = NOW() WHERE user_id = %s",
+                    (generate_password_hash(secrets.token_urlsafe(32)), uid))
+    except LeaveRefused as e:
+        flash(str(e), "danger")
+        return redirect(url_for("auth.account"))
+    except Error:
+        flash("The account could not be deleted. Please try again.", "danger")
+        return redirect(url_for("auth.account"))
     session.clear()
     flash("Your account has been deleted.", "info")
     return redirect(url_for("main.index"))
@@ -338,6 +382,8 @@ def organizer_apply():
                 ("organization_name", "description", "website", "contact_phone")}
         if not form["organization_name"] or len(form["organization_name"]) > 100:
             errors["organization_name"] = "Organization name is required (at most 100 characters)."
+        elif form["organization_name"].lower().startswith(DELETED_ORGANIZER.lower()):
+            errors["organization_name"] = "Choose another organization name."
         elif query("SELECT 1 FROM organizer_profiles WHERE organization_name = %s AND user_id <> %s",
                    (form["organization_name"], uid), one=True):
             errors["organization_name"] = "Another organizer already uses this name."
@@ -352,7 +398,7 @@ def organizer_apply():
             errors["contact_phone"] = "Enter a valid phone number."
         if not errors:
             try:
-                with transaction() as cur:
+                with _fresh_transaction() as cur:
                     # lock the user row so two submissions cannot get the same application_no
                     cur.execute("SELECT user_id FROM users WHERE user_id = %s AND is_active = TRUE FOR UPDATE",
                                 (uid,))
@@ -368,6 +414,8 @@ def organizer_apply():
                          _clean(form["website"], 255), _clean(form["contact_phone"], 20)))
             except IntegrityError:      # uq_one_pending_application: a second tab was faster
                 flash("You already have a pending application.", "warning")
+            except Error:
+                flash("The application could not be sent. Please check the fields and try again.", "danger")
             else:
                 flash("Your application has been sent. An administrator will review it.", "success")
             return redirect(url_for("auth.organizer_apply"))
@@ -427,7 +475,8 @@ ORGANIZER_DIRECTORY = (
     "SELECT op.user_id, op.organization_name, op.website, "
     "       (SELECT COUNT(*) FROM events e WHERE e.organizer_id = op.user_id "
     "        AND e.status = 'published' AND e.start_time > NOW()) AS upcoming_events, "
-    "       (SELECT COUNT(*) FROM follows f WHERE f.organizer_id = op.user_id) AS followers "
+    "       (SELECT COUNT(*) FROM follows f JOIN users fu ON fu.user_id = f.user_id AND fu.is_active = TRUE "
+    "        WHERE f.organizer_id = op.user_id) AS followers "
     "FROM organizer_profiles op JOIN users u ON u.user_id = op.user_id "
     "WHERE op.status = 'approved' AND u.is_active = TRUE "
     "ORDER BY followers DESC, op.organization_name "
@@ -513,6 +562,8 @@ def review_application(user_id, application_no, decision):
         flash("Another organizer already uses this organization name. Reject the application instead.", "danger")
     except ValueError as e:
         flash(str(e), "danger")
+    except Error:
+        flash("The decision could not be saved. Please try again.", "danger")
     else:
         flash("Application approved." if decision == "approve" else "Application rejected.", "success")
     return redirect(url_for("auth.applications"))

@@ -78,6 +78,10 @@ mysql -u root -p data_menders < sql/data.sql
 python run.py                     # http://127.0.0.1:5000
 ```
 
+The debugger is off by default, so an error shows a plain "Something went wrong" page.
+While developing, turn it on with `FLASK_DEBUG=1 python run.py`
+(PowerShell: `$env:FLASK_DEBUG = "1"; python run.py`).
+
 Windows PowerShell has no `<` redirection; use `source` instead, and activate the
 virtual environment with `venv\Scripts\Activate.ps1` (run
 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` first if it is blocked):

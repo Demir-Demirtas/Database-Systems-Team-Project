@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Something went wrong{% endblock %}
+{% block content %}
+<div class="dm-error">
+  <div class="dm-code" aria-hidden="true">500</div>
+  <h1>Something went wrong</h1>
+  <p class="text-body-secondary">The page could not be loaded because of an error on our side. Nothing was changed. Try again, or go back to the home page.</p>
+  <div class="d-flex flex-wrap gap-2 mt-3">
+    <a class="btn btn-primary" href="{{ url_for('main.index') }}">Back to home</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('events.index') }}">Browse events</a>
+  </div>
+</div>
+{% endblock %}

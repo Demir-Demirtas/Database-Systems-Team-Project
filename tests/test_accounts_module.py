@@ -115,6 +115,8 @@ def token_client_class():
 def check(name, condition, detail=""):
     results.append((name, bool(condition)))
     print(("PASS  " if condition else "FAIL  ") + name + ("" if condition else f"   -> {detail}"))
+    if "pytest" in sys.modules:         # under pytest a failed check fails the test, not only the printout
+        assert condition, f"{name}: {detail}"
 
 
 # ---------------------------------------------------------------- database helpers
@@ -865,6 +867,81 @@ def test_flask_accounts():
     d.post("/auth/account/deactivate", data={"password": PW})
     cur.execute("SELECT is_active, deleted_at FROM users WHERE user_id = 12")
     check("deactivate sets is_active = FALSE and keeps the data", cur.fetchone() == {"is_active": 0, "deleted_at": None})
+
+    # review fixes (Dec 21) ------------------------------------------------------------
+    # follower counts: only active accounts count, as on the social pages (user 12 is now inactive)
+    from app.auth.routes import DIRECTORY_SIZE, ORGANIZER_DIRECTORY
+    cur.execute(ORGANIZER_DIRECTORY, (DIRECTORY_SIZE,))
+    before = {r["user_id"]: r["followers"] for r in cur.fetchall()}
+    cur.execute("INSERT IGNORE INTO follows (user_id, organizer_id) VALUES (12, 10)")
+    cur.execute(ORGANIZER_DIRECTORY, (DIRECTORY_SIZE,))
+    after = {r["user_id"]: r["followers"] for r in cur.fetchall()}
+    check("Q-03 does not count a follower whose account is inactive", after.get(10) == before.get(10), (before, after))
+
+    # the reserved addresses of deleted accounts cannot be registered (they would clash later)
+    r = app.test_client().post("/auth/register", data={"full_name": "X", "email": "deleted-99@deleted.invalid",
+                                                       "password": "Secret123!", "confirm": "Secret123!"})
+    cur.execute("SELECT COUNT(*) AS n FROM users WHERE email = 'deleted-99@deleted.invalid'")
+    check("an e-mail under .invalid cannot be registered", b"valid e-mail" in r.data and cur.fetchone()["n"] == 0)
+
+    # deleting an organizer clears the contact data and frees the organization name
+    cur.execute("SELECT organization_name FROM organizer_profiles WHERE user_id = 4")
+    old_name = cur.fetchone()["organization_name"]
+    z = app.test_client()
+    login(z, "zeynep.demir@example.com")
+    z.post("/auth/account/delete", data={"password": PW})
+    cur.execute("SELECT organization_name, description, website, contact_phone, status FROM organizer_profiles "
+                "WHERE user_id = 4")
+    prof = cur.fetchone()
+    cur.execute("SELECT COUNT(*) AS n FROM organizer_applications WHERE user_id = 4 AND (website IS NOT NULL "
+                "OR contact_phone IS NOT NULL OR description IS NOT NULL OR organization_name <> 'Deleted organizer #4')")
+    left = cur.fetchone()["n"]
+    check("deleted organizer: profile and applications keep no contact data",
+          prof == {"organization_name": "Deleted organizer #4", "description": None, "website": None,
+                   "contact_phone": None, "status": "revoked"} and left == 0, (prof, left))
+    cur.execute("SELECT COUNT(*) AS n FROM events WHERE organizer_id = 4")
+    check("... and the past events stay", cur.fetchone()["n"] == 2)
+    k = app.test_client()
+    login(k, "kaan.erdem@example.com")
+    r = k.post("/auth/organizer-apply", data={"organization_name": old_name}, follow_redirects=True)
+    check("the freed organization name can be used by someone else", b"application has been sent" in r.data, r.data[-300:])
+    o = app.test_client()
+    login(o, "oguz.kurt@example.com")
+    r = o.post("/auth/organizer-apply", data={"organization_name": "Deleted organizer #4"})
+    check("the placeholder name cannot be applied for", b"Choose another organization name" in r.data, r.data[-300:])
+
+    # closing an account waits for a purchase that holds the user row, then sees its ticket
+    cur.execute("SELECT email FROM users WHERE user_id = 16")
+    buyer_mail = cur.fetchone()["email"]
+    w = app.test_client()
+    login(w, buyer_mail)
+    shop = connect(TEST_DB, autocommit=False)
+    sc = shop.cursor()
+    sc.execute("SELECT user_id FROM users WHERE user_id = 16 FOR UPDATE")      # what tickets.buy locks first
+    sc.fetchall()
+    sc.execute("INSERT INTO orders (order_id, user_id, payment_method, status) VALUES (91, 16, 'credit_card', 'paid')")
+    sc.execute("INSERT INTO tickets (order_id, ticket_type_id, ticket_code) VALUES (91, 90, 'QRSTUVWXYZ45')")
+    box = {}
+    t = threading.Thread(target=lambda: box.update(
+        r=w.post("/auth/account/deactivate", data={"password": PW}, follow_redirects=True)))
+    t.start()
+    time.sleep(1.5)
+    waited = t.is_alive()
+    shop.commit()
+    t.join(10)
+    shop.close()
+    cur.execute("SELECT is_active FROM users WHERE user_id = 16")
+    check("deactivation waits for a running purchase and then refuses (paid upcoming ticket)",
+          waited and b"paid orders for upcoming events" in box["r"].data and cur.fetchone()["is_active"] == 1)
+
+    # a server error shows the plain 500 page, never the debugger
+    err_app = create_app(TestConfig)
+    err_app.config.update(TESTING=False, PROPAGATE_EXCEPTIONS=False)
+    err_app.add_url_rule("/boom", "boom", lambda: 1 / 0)
+    r = err_app.test_client().get("/boom")
+    check("an unexpected error shows the 500 page without a stack trace",
+          r.status_code == 500 and b"Something went wrong" in r.data and b"Traceback" not in r.data)
+
     cur.execute(query_file()["Q-05"])
     check("Q-05 audit is empty at the end", cur.fetchall() == [])
     conn.close()

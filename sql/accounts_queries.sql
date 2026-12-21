@@ -80,6 +80,7 @@ SELECT op.user_id, op.organization_name, op.website,
         WHERE e.organizer_id = op.user_id
           AND e.status = 'published' AND e.start_time > NOW()) AS upcoming_events,
        (SELECT COUNT(*) FROM follows f
+        JOIN users fu ON fu.user_id = f.user_id AND fu.is_active = TRUE   -- active followers, as on the social pages
         WHERE f.organizer_id = op.user_id) AS followers
 FROM organizer_profiles op
 JOIN users u ON u.user_id = op.user_id
