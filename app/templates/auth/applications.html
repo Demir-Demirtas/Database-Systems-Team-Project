@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Organizer applications{% endblock %}
 {% block content %}
 <div class="dm-head"><h1>Organizer applications</h1><p>Approve or reject the applications waiting for review, oldest first. Approved organizers can be revoked below.</p></div>
@@ -47,7 +47,7 @@
         <td>{{ o.upcoming_events }}</td>
         <td>{% if o.upcoming_events == 0 %}
           <form method="post" action="{{ url_for('auth.revoke_organizer', user_id=o.user_id) }}"
-                onsubmit="return confirm('Take the organizer role back from {{ o.full_name }}?')">
+                onsubmit="return confirm('Take the organizer role back from this user?')">
             <input type="hidden" name="csrf_token" value="{{ auth_csrf_token() }}">
             <button class="btn btn-sm btn-outline-secondary">Revoke role</button></form>
           {% else %}<span class="small text-body-secondary">has upcoming or ongoing events</span>{% endif %}</td></tr>
