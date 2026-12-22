@@ -573,18 +573,22 @@ def review_application(user_id, application_no, decision):
 @role_required("admin")
 def revoke_organizer(user_id):
     """FR-07: take the organizer role back; the profile is kept as 'revoked' (history)."""
-    with transaction() as cur:
-        cur.execute("SELECT status FROM organizer_profiles WHERE user_id = %s FOR UPDATE", (user_id,))
-        cur.fetchall()
-        cur.execute(
-            "UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
-            "WHERE user_id = %s AND status = 'approved' "
-            "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = %s "
-            "                AND e.status = 'published' AND e.end_time > NOW())",
-            (user_id, user_id))
-        changed = cur.rowcount
-        if changed:
-            cur.execute("UPDATE users SET role = 'attendee' WHERE user_id = %s AND role = 'organizer'", (user_id,))
+    try:
+        with transaction() as cur:
+            cur.execute("SELECT status FROM organizer_profiles WHERE user_id = %s FOR UPDATE", (user_id,))
+            cur.fetchall()
+            cur.execute(
+                "UPDATE organizer_profiles SET status = 'revoked', revoked_at = NOW() "
+                "WHERE user_id = %s AND status = 'approved' "
+                "AND NOT EXISTS (SELECT 1 FROM events e WHERE e.organizer_id = %s "
+                "                AND e.status = 'published' AND e.end_time > NOW())",
+                (user_id, user_id))
+            changed = cur.rowcount
+            if changed:
+                cur.execute("UPDATE users SET role = 'attendee' WHERE user_id = %s AND role = 'organizer'", (user_id,))
+    except Error:                     # lock wait timeout or deadlock: nothing was changed
+        flash("The organizer role could not be revoked right now. Please try again.", "danger")
+        return redirect(url_for("auth.applications"))
     if changed:
         flash("The organizer role has been revoked.", "success")
     else:

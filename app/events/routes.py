@@ -611,11 +611,12 @@ def _check_place_and_time(cur, values, now, venues, current=None, keep_inactive_
     if category is None or not (category["is_active"] or keeps_category):
         raise EventRuleError("Choose an active category.")
     # One venue, one event at a time. The caller holds the venue row FOR UPDATE, so two requests
-    # cannot book the same slot at once. Cancelled events free their slot.
+    # cannot book the same slot at once; FOR SHARE reads the latest committed events, not the
+    # snapshot an edit may have opened before it waited for the venue lock. Cancelled events free their slot.
     clash = _fetch_one(cur, """SELECT start_time, end_time FROM events
                                WHERE venue_id = %s AND status <> 'cancelled' AND event_id <> %s
                                  AND start_time < %s AND end_time > %s
-                               ORDER BY start_time LIMIT 1""",
+                               ORDER BY start_time LIMIT 1 FOR SHARE""",
                        (values["venue_id"], current["event_id"] if current else 0,
                         values["end_time"], values["start_time"]))
     if clash is not None:
