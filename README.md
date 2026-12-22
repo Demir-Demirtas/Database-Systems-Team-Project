@@ -25,8 +25,9 @@ app/
   db.py              raw SQL helpers: query(), execute(), transaction()
   auth/              login, register, logout, role decorators
   admin/ events/ tickets/ social/ main/
+  photos.py          list of the theme photos (see Credits)
   templates/         Jinja2 templates (base.html is shared by all pages)
-  static/css/
+  static/            css/, js/, fonts/ (self-hosted fonts and their licences), photos/
 sql/
   schema.sql         creates the database and all tables
   data.sql           sample data, one section per member (see "Sample data ID plan")
@@ -36,7 +37,7 @@ sql/
   generated_orders_data.sql  optional extra orders 41–35040 and tickets 81–99707 (demo only)
   generated_social_data.sql  optional extra follows and favorites of the generated users (demo only)
   <module>_crud.sql  CRUD statements of each module, runnable in the MySQL client
-  <module>_queries.sql  complex queries planned in Milestone 2
+  <module>_queries.sql  complex queries Q-01 – Q-25 of each module, as used by the app pages
 scripts/
   create_user.py     creates a user with a hashed password (e.g., an extra admin)
   generate_users_data.py   writes sql/generated_users_data.sql
@@ -45,10 +46,14 @@ scripts/
   generate_orders_data.py  prints the orders/tickets section of sql/data.sql
   generate_bulk_orders_data.py  writes sql/generated_orders_data.sql
   generate_social_data.py  rewrites the follows/favorites section of sql/data.sql; --output writes sql/generated_social_data.sql
-tests/               test_accounts_module.py, test_admin_*.py, test_social_module.py, test_tickets_module.py (see "Tests")
+  download_photos.py       downloads the theme photos listed in app/photos.py into app/static/photos/
+tests/               test_accounts_module.py, test_admin_*.py, test_events_module.py, test_social_module.py,
+                     test_tickets_module.py (see "Tests")
 docs/
   milestone2/        per-member Milestone 2 documents
   milestone3/        ER diagram (er_diagram.png, drawn by make_er.py) and design notes
+  milestone4/        final per-member documents with screenshots, and the final Chen/EER diagram
+                     (chen_er_diagram.png, drawn by make_chen_er.py)
 run.py               starts the development server
 ```
 
@@ -224,7 +229,19 @@ python tests/test_accounts_module.py      # accounts module, with a readable rep
 `test_accounts_module.py` builds its own database `data_menders_test` and drops it at the end;
 `test_social_module.py` does the same with `data_menders_social_test`, and `test_tickets_module.py`
 with `data_menders_tickets_test` (and `data_menders_tickets_bulk_test`, loaded with every generated file).
-The `test_admin_*.py` files use the database named in `.env`, loaded with `schema.sql` and `data.sql`.
+The `test_admin_*.py` files and `test_events_module.py` use the database named in `.env`, loaded with
+`schema.sql` and `data.sql`; after the tests, load the full demo dataset again (see "Full demo dataset").
+
+The suite has 168 tests: accounts 6 test functions with 153 checks, administration 32
+(`test_admin_*.py`), events 25, ticketing 84 and social 21.
+
+## Credits
+
+- Photos in `app/static/photos/`: [Unsplash](https://unsplash.com), free to use under the Unsplash License;
+  the list with their sources is in `app/photos.py`, and `scripts/download_photos.py` downloads them again.
+- Fonts: Bricolage Grotesque, Figtree and Martian Mono, self-hosted in `app/static/fonts/` under the
+  SIL Open Font License 1.1 (licence files in the same folder).
+- Bootstrap 5.3.3, loaded from a CDN (MIT License).
 
 ## Git workflow
 
